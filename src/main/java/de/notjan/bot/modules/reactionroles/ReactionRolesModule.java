@@ -1,8 +1,10 @@
 package de.notjan.bot.modules.reactionroles;
 
+import de.notjan.bot.access.AccessService;
 import de.notjan.bot.api.ApiContext;
 import de.notjan.bot.api.ApiController;
 import de.notjan.bot.core.BotModule;
+import de.notjan.bot.core.command.SlashCommand;
 import de.notjan.bot.core.component.ComponentHandler;
 import de.notjan.bot.reset.ResettableData;
 import net.dv8tion.jda.api.requests.GatewayIntent;
@@ -13,9 +15,11 @@ import java.util.Set;
 public final class ReactionRolesModule implements BotModule {
 
     private final ReactionRoleService service;
+    private final AccessService access;
 
-    public ReactionRolesModule(ReactionRoleService service) {
+    public ReactionRolesModule(ReactionRoleService service, AccessService access) {
         this.service = service;
+        this.access = access;
     }
 
     @Override
@@ -29,8 +33,13 @@ public final class ReactionRolesModule implements BotModule {
     }
 
     @Override
+    public List<SlashCommand> commands() {
+        return List.of(new ReactionRoleCommand(service, access));
+    }
+
+    @Override
     public List<ComponentHandler> componentHandlers() {
-        return List.of(new ReactionRoleComponentHandler(service));
+        return List.of(new ReactionRoleComponentHandler(service, access));
     }
 
     @Override

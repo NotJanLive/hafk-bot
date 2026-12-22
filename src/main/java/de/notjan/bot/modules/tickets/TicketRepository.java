@@ -52,8 +52,11 @@ public final class TicketRepository {
     }
 
     record Stats(int open, int closed, int openedLast7Days, int openedLast30Days, Double averageFirstResponseMinutes,
-                 Double averageResolutionMinutes, Double ratingAverage, int ratings, List<CategoryStats> categories,
-                 List<SupporterStats> supporters, List<DayStats> days) {
+                 Double averageResolutionMinutes, Double ratingAverage, int ratings, Double generalRatingAverage, int generalRatings,
+                 List<CategoryStats> categories, List<SupporterStats> supporters, List<DayStats> days) {
+    }
+
+    record Inactive(long ticketId, int hours, Integer closeHours, String message) {
     }
 
     record Expired(long id, long guildId, String uuid) {
@@ -126,6 +129,14 @@ public final class TicketRepository {
         return jdbi.withHandle(handle -> handle.createQuery("SELECT * FROM tickets WHERE id = :id").bind("id", id).map(mapper).findOne());
     }
 
+    Optional<Ticket> findByNumber(long guildId, int number) {
+        return jdbi.withHandle(handle -> handle.createQuery("SELECT * FROM tickets WHERE guild_id = :guildId AND number = :number")
+                .bind("guildId", guildId)
+                .bind("number", number)
+                .map(mapper)
+                .findOne());
+    }
+
     Optional<Ticket> findByUuid(String uuid) {
         return jdbi.withHandle(handle -> handle.createQuery("SELECT * FROM tickets WHERE uuid = :uuid").bind("uuid", uuid).map(mapper).findOne());
     }
@@ -162,17 +173,6 @@ public final class TicketRepository {
                 .bind("categoryId", categoryId)
                 .mapTo(Integer.class)
                 .one());
-    }
-
-    Optional<Instant> lastCreated(long guildId, long creatorId, long categoryId) {
-        return jdbi.withHandle(handle -> handle.createQuery("""
-                        SELECT MAX(created_at) FROM tickets WHERE guild_id = :guildId AND creator_id = :creatorId AND category_id = :categoryId""")
-                .bind("guildId", guildId)
-                .bind("creatorId", creatorId)
-                .bind("categoryId", categoryId)
-                .mapTo(Timestamp.class)
-                .findOne()
-                .map(Timestamp::toInstant));
     }
 
     void setControlMessage(long id, long messageId) {
@@ -324,6 +324,56 @@ public final class TicketRepository {
                 .findOne());
     }
 
+    Map<Long, Rating> ratings(List<Long> ticketIds) {
+        if (ticketIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Rating> result = new LinkedHashMap<>();
+        jdbi.useHandle(handle -> handle.createQuery("SELECT * FROM ticket_ratings WHERE ticket_id IN (<ids>)")
+                .bindList("ids", ticketIds)
+                .map((rs, ctx) -> new Rating(rs.getLong("ticket_id"), rs.getLong("user_id"), rs.getObject("supporter_id", Long.class),
+                        rs.getInt("stars"), rs.getString("comment"), rs.getTimestamp("created_at").toInstant()))
+                .forEach(rating -> result.put(rating.ticketId(), rating)));
+        return result;
+    }
+
+    void touchActivity(long ticketId, Instant at) {
+        jdbi.useHandle(handle -> handle.createUpdate("""
+                        UPDATE tickets SET last_activity_at = :at, inactivity_notified_at = NULL WHERE id = :id AND status = 'OPEN'""")
+                .bind("id", ticketId)
+                .bind("at", Timestamp.from(at))
+                .execute());
+    }
+
+    List<Inactive> inactive(Instant now) {
+        return jdbi.withHandle(handle -> handle.createQuery("""
+                        SELECT t.id, s.inactivity_hours, s.inactivity_close_hours, s.inactivity_message
+                        FROM tickets t JOIN ticket_settings s ON s.guild_id = t.guild_id
+                        WHERE t.status = 'OPEN' AND s.inactivity_hours IS NOT NULL AND t.inactivity_notified_at IS NULL
+                        AND t.close_request_until IS NULL
+                        AND TIMESTAMPADD(HOUR, s.inactivity_hours, COALESCE(t.last_activity_at, t.created_at)) <= :now""")
+                .bind("now", Timestamp.from(now))
+                .map((rs, ctx) -> new Inactive(rs.getLong("id"), rs.getInt("inactivity_hours"),
+                        rs.getObject("inactivity_close_hours", Integer.class), rs.getString("inactivity_message")))
+                .list());
+    }
+
+    void markInactivityNotified(long ticketId, Instant at) {
+        update(ticketId, "inactivity_notified_at = :value", Timestamp.from(at));
+    }
+
+    Optional<Instant> newestOpenCreated(long guildId, long creatorId, long categoryId) {
+        return jdbi.withHandle(handle -> handle.createQuery("""
+                        SELECT MAX(created_at) FROM tickets WHERE guild_id = :guildId AND creator_id = :creatorId AND category_id = :categoryId
+                        AND status = 'OPEN'""")
+                .bind("guildId", guildId)
+                .bind("creatorId", creatorId)
+                .bind("categoryId", categoryId)
+                .mapTo(Timestamp.class)
+                .findOne()
+                .map(Timestamp::toInstant));
+    }
+
     Optional<Long> mostActiveStaff(long ticketId, long creatorId, long botId) {
         return jdbi.withHandle(handle -> handle.createQuery("""
                         SELECT author_id FROM ticket_messages WHERE ticket_id = :ticketId AND author_id NOT IN (:creatorId, :botId)
@@ -374,7 +424,8 @@ public final class TicketRepository {
         });
     }
 
-    Stats stats(long guildId) {
+    Stats stats(long guildId, Instant period) {
+        Timestamp from = Timestamp.from(period == null ? Instant.EPOCH : period);
         return jdbi.withHandle(handle -> {
             Instant now = Instant.now();
             var totals = handle.createQuery("""
@@ -390,9 +441,15 @@ public final class TicketRepository {
                             rs.getObject("first_response") == null ? null : rs.getDouble("first_response"),
                             rs.getObject("resolution") == null ? null : rs.getDouble("resolution")})
                     .one();
-            var ratingTotals = handle.createQuery("SELECT AVG(stars) AS average, COUNT(*) AS total FROM ticket_ratings WHERE guild_id = :guildId")
+            var ratingTotals = handle.createQuery("""
+                            SELECT AVG(stars) AS average, COUNT(*) AS total,
+                                   AVG(CASE WHEN supporter_id IS NULL THEN stars END) AS general_average,
+                                   SUM(supporter_id IS NULL) AS general_total
+                            FROM ticket_ratings WHERE guild_id = :guildId AND created_at >= :from""")
                     .bind("guildId", guildId)
-                    .map((rs, ctx) -> new Object[]{rs.getObject("average") == null ? null : rs.getDouble("average"), rs.getInt("total")})
+                    .bind("from", from)
+                    .map((rs, ctx) -> new Object[]{rs.getObject("average") == null ? null : rs.getDouble("average"), rs.getInt("total"),
+                            rs.getObject("general_average") == null ? null : rs.getDouble("general_average"), rs.getInt("general_total")})
                     .one();
             List<CategoryStats> categories = handle.createQuery("""
                             SELECT category_id, category_name, COUNT(*) AS total, SUM(status = 'OPEN') AS open
@@ -404,20 +461,23 @@ public final class TicketRepository {
             Map<Long, int[]> counts = new LinkedHashMap<>();
             handle.createQuery("""
                             SELECT claimed_by AS user_id, COUNT(*) AS total FROM tickets WHERE guild_id = :guildId AND claimed_by IS NOT NULL
-                            GROUP BY claimed_by""")
+                            AND created_at >= :from GROUP BY claimed_by""")
                     .bind("guildId", guildId)
+                    .bind("from", from)
                     .map((rs, ctx) -> Map.entry(rs.getLong("user_id"), rs.getInt("total")))
                     .forEach(entry -> counts.computeIfAbsent(entry.getKey(), key -> new int[3])[0] = entry.getValue());
             handle.createQuery("""
                             SELECT closed_by AS user_id, COUNT(*) AS total FROM tickets WHERE guild_id = :guildId AND status = 'CLOSED'
-                            AND closed_by IS NOT NULL AND closed_by <> creator_id GROUP BY closed_by""")
+                            AND closed_by IS NOT NULL AND closed_by <> creator_id AND closed_at >= :from GROUP BY closed_by""")
                     .bind("guildId", guildId)
+                    .bind("from", from)
                     .map((rs, ctx) -> Map.entry(rs.getLong("user_id"), rs.getInt("total")))
                     .forEach(entry -> counts.computeIfAbsent(entry.getKey(), key -> new int[3])[1] = entry.getValue());
             handle.createQuery("""
                             SELECT m.author_id AS user_id, COUNT(*) AS total FROM ticket_messages m JOIN tickets t ON t.id = m.ticket_id
-                            WHERE t.guild_id = :guildId AND m.author_id <> t.creator_id GROUP BY m.author_id""")
+                            WHERE t.guild_id = :guildId AND m.author_id <> t.creator_id AND m.created_at >= :from GROUP BY m.author_id""")
                     .bind("guildId", guildId)
+                    .bind("from", from)
                     .map((rs, ctx) -> Map.entry(rs.getLong("user_id"), rs.getInt("total")))
                     .forEach(entry -> {
                         int[] values = counts.get(entry.getKey());
@@ -428,8 +488,9 @@ public final class TicketRepository {
             Map<Long, double[]> ratings = new LinkedHashMap<>();
             handle.createQuery("""
                             SELECT supporter_id, AVG(stars) AS average, COUNT(*) AS total FROM ticket_ratings
-                            WHERE guild_id = :guildId AND supporter_id IS NOT NULL GROUP BY supporter_id""")
+                            WHERE guild_id = :guildId AND supporter_id IS NOT NULL AND created_at >= :from GROUP BY supporter_id""")
                     .bind("guildId", guildId)
+                    .bind("from", from)
                     .map((rs, ctx) -> Map.entry(rs.getLong("supporter_id"), new double[]{rs.getDouble("average"), rs.getInt("total")}))
                     .forEach(entry -> {
                         ratings.put(entry.getKey(), entry.getValue());
@@ -475,7 +536,8 @@ public final class TicketRepository {
                     .map(entry -> new DayStats(entry.getKey(), entry.getValue()[0], entry.getValue()[1]))
                     .toList();
             return new Stats((int) totals[0], (int) totals[1], (int) totals[2], (int) totals[3], (Double) totals[4], (Double) totals[5],
-                    (Double) ratingTotals[0], (int) ratingTotals[1], categories, supporters, series);
+                    (Double) ratingTotals[0], (int) ratingTotals[1], (Double) ratingTotals[2], (int) ratingTotals[3], categories, supporters,
+                    series);
         });
     }
 

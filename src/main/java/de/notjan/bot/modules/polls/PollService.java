@@ -1,6 +1,7 @@
 package de.notjan.bot.modules.polls;
 
 import de.notjan.bot.access.AccessService;
+import de.notjan.bot.access.ModuleAccess.Level;
 import de.notjan.bot.audit.AuditEntry.Source;
 import de.notjan.bot.audit.AuditLogService;
 import de.notjan.bot.message.BotMessageService;
@@ -8,6 +9,7 @@ import de.notjan.bot.message.BotMessageService.Sent;
 import de.notjan.bot.modules.polls.Poll.Draft;
 import de.notjan.bot.modules.polls.Poll.OptionDraft;
 import de.notjan.bot.modules.polls.Poll.ResultVisibility;
+import de.notjan.bot.modules.polls.PollRepository.OpenPoll;
 import de.notjan.bot.modules.polls.PollRepository.NewPoll;
 import de.notjan.bot.modules.polls.PollRepository.PollRow;
 import de.notjan.bot.modules.polls.PollRepository.Tally;
@@ -99,6 +101,14 @@ public final class PollService {
 
     public List<Poll> list(long guildId) {
         return repository.list(guildId).stream().map(this::toPoll).toList();
+    }
+
+    List<OpenPoll> manageable(Member member) {
+        List<OpenPoll> open = repository.listOpen(member.getGuild().getIdLong());
+        if (open.isEmpty() || access.can(member.getGuild(), member.getIdLong(), MODULE, Level.EDIT)) {
+            return open;
+        }
+        return open.stream().filter(poll -> poll.createdBy() == member.getIdLong()).toList();
     }
 
     public Poll require(long guildId, long id) {
@@ -230,11 +240,11 @@ public final class PollService {
     }
 
     public boolean canManage(Member member, Poll poll) {
-        return member.getIdLong() == poll.createdBy() || access.check(member.getGuild(), member.getIdLong()).isPresent();
+        return member.getIdLong() == poll.createdBy() || access.can(member.getGuild(), member.getIdLong(), MODULE, Level.EDIT);
     }
 
     public boolean canCreate(Member member) {
-        if (access.check(member.getGuild(), member.getIdLong()).isPresent()) {
+        if (access.can(member.getGuild(), member.getIdLong(), MODULE, Level.EDIT)) {
             return true;
         }
         Set<Long> creatorRoles = repository.creatorRoles(member.getGuild().getIdLong());

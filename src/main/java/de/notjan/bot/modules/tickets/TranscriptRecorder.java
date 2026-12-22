@@ -39,6 +39,7 @@ final class TranscriptRecorder extends ListenerAdapter {
     private final Map<Long, Boolean> responded = new ConcurrentHashMap<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("ticket-transcripts").daemon().factory());
     private volatile FirstResponseListener firstResponse = (ticketId, at) -> { };
+    private volatile FirstResponseListener activity = (ticketId, at) -> { };
 
     interface FirstResponseListener {
         void onFirstResponse(long ticketId, Instant at);
@@ -53,6 +54,10 @@ final class TranscriptRecorder extends ListenerAdapter {
 
     void onFirstResponse(FirstResponseListener listener) {
         this.firstResponse = listener;
+    }
+
+    void onActivity(FirstResponseListener listener) {
+        this.activity = listener;
     }
 
     void track(long channelId, long ticketId, long creatorId, boolean internal, boolean answered) {
@@ -79,6 +84,16 @@ final class TranscriptRecorder extends ListenerAdapter {
         }
         Message message = event.getMessage();
         executor.execute(() -> record(channel, message));
+        if (!channel.internal() && !message.getAuthor().isBot()) {
+            Instant at = message.getTimeCreated().toInstant();
+            executor.execute(() -> {
+                try {
+                    activity.onFirstResponse(channel.ticketId(), at);
+                } catch (RuntimeException e) {
+                    LOG.debug("Could not record ticket activity", e);
+                }
+            });
+        }
         if (!channel.internal() && !message.getAuthor().isBot() && message.getAuthor().getIdLong() != channel.creatorId()
                 && responded.putIfAbsent(channel.ticketId(), true) == null) {
             firstResponse.onFirstResponse(channel.ticketId(), message.getTimeCreated().toInstant());

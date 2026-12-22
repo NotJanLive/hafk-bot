@@ -21,6 +21,7 @@ import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.Permission;
 import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.Role;
+import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.entities.channel.attribute.IPermissionContainer;
 import net.dv8tion.jda.api.entities.channel.concrete.Category;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
@@ -29,9 +30,13 @@ import net.dv8tion.jda.api.exceptions.ErrorResponseException;
 import net.dv8tion.jda.api.exceptions.InsufficientPermissionException;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static io.javalin.apibuilder.ApiBuilder.get;
@@ -42,6 +47,8 @@ public final class GuildController implements ApiController {
 
     private static final int DEFAULT_AUDIT_LIMIT = 50;
     private static final int MAX_AUDIT_LIMIT = 200;
+    private static final int MAX_USER_LOOKUPS = 25;
+    private static final Pattern USER_MENTION = Pattern.compile("<@!?(\\d{17,20})>");
     private static final int MEMBER_RESULTS = 10;
 
     private final GuildGuard guard;
@@ -79,7 +86,7 @@ public final class GuildController implements ApiController {
 
     private void detail(Context ctx) {
         GuildRequest request = guard.require(ctx);
-        ctx.json(GuildDto.Detail.of(request.guild(), request.grant()));
+        ctx.json(GuildDto.Detail.of(request.guild(), request.grant(), request.levels()));
     }
 
     private void getSettings(Context ctx) {
@@ -109,8 +116,21 @@ public final class GuildController implements ApiController {
         GuildRequest request = guard.require(ctx);
         int limit = Math.clamp(ctx.queryParamAsClass("limit", Integer.class).getOrDefault(DEFAULT_AUDIT_LIMIT), 1, MAX_AUDIT_LIMIT);
         Guild guild = request.guild();
+        Map<Long, AuditEntryDto.UserRef> cache = new HashMap<>();
+        int[] lookups = {0};
         ctx.json(audit.recent(guild.getIdLong(), limit).stream()
-                .map(entry -> AuditEntryDto.of(entry, cachedName(guild, entry.userId())))
+                .map(entry -> {
+                    Map<String, AuditEntryDto.UserRef> users = new LinkedHashMap<>();
+                    Matcher matcher = USER_MENTION.matcher(entry.summary());
+                    while (matcher.find()) {
+                        long id = Long.parseLong(matcher.group(1));
+                        AuditEntryDto.UserRef ref = userRef(guild, id, cache, lookups);
+                        if (ref != null) {
+                            users.put(String.valueOf(id), ref);
+                        }
+                    }
+                    return AuditEntryDto.of(entry, userRef(guild, entry.userId(), cache, lookups), users);
+                })
                 .toList());
     }
 
@@ -248,9 +268,30 @@ public final class GuildController implements ApiController {
         return roles;
     }
 
-    private static String cachedName(Guild guild, long userId) {
+    private static AuditEntryDto.UserRef userRef(Guild guild, long userId, Map<Long, AuditEntryDto.UserRef> cache, int[] lookups) {
+        if (cache.containsKey(userId)) {
+            return cache.get(userId);
+        }
+        AuditEntryDto.UserRef ref = null;
         Member member = guild.getMemberById(userId);
-        return member == null ? null : member.getUser().getName();
+        if (member != null) {
+            ref = new AuditEntryDto.UserRef(member.getEffectiveName(), member.getEffectiveAvatarUrl());
+        } else {
+            User user = guild.getJDA().getUserById(userId);
+            if (user == null && lookups[0] < MAX_USER_LOOKUPS) {
+                lookups[0]++;
+                try {
+                    user = guild.getJDA().retrieveUserById(userId).complete();
+                } catch (ErrorResponseException e) {
+                    user = null;
+                }
+            }
+            if (user != null) {
+                ref = new AuditEntryDto.UserRef(user.getEffectiveName(), user.getEffectiveAvatarUrl());
+            }
+        }
+        cache.put(userId, ref);
+        return ref;
     }
 
     private static SettingsDto readBody(Context ctx) {

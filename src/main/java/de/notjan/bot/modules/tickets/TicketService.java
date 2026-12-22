@@ -86,6 +86,7 @@ public final class TicketService {
         this.dashboardUrl = dashboardUrl;
         this.recorder = recorder;
         recorder.onFirstResponse(tickets::setFirstResponse);
+        recorder.onActivity(this::onActivity);
     }
 
     void start(JDA jda) {
@@ -106,6 +107,7 @@ public final class TicketService {
             track(ticket);
         }
         executor.scheduleWithFixedDelay(this::closeDueRequests, 15, SWEEP_SECONDS, TimeUnit.SECONDS);
+        executor.scheduleWithFixedDelay(this::remindInactive, 30, SWEEP_SECONDS, TimeUnit.SECONDS);
         executor.scheduleWithFixedDelay(this::applyRetention, 1, RETENTION_HOURS * 60, TimeUnit.MINUTES);
     }
 
@@ -178,18 +180,17 @@ public final class TicketService {
                     + category.requiredRoleIds().stream().map(id -> "<@&" + id + ">").collect(Collectors.joining(", ")));
         }
         if (category.maxOpen() > 0 && tickets.countOpenByCreator(guild.getIdLong(), member.getIdLong(), category.id()) >= category.maxOpen()) {
-            throw new UserFacingException(category.maxOpen() == 1
+            String limit = category.maxOpen() == 1
                     ? "Du hast in „" + category.name() + "“ schon ein offenes Ticket."
-                    : "Du hast in „" + category.name() + "“ schon " + category.maxOpen() + " offene Tickets.");
-        }
-        if (category.cooldownMinutes() > 0) {
-            Optional<Instant> last = tickets.lastCreated(guild.getIdLong(), member.getIdLong(), category.id());
-            if (last.isPresent()) {
-                Instant next = last.get().plus(Duration.ofMinutes(category.cooldownMinutes()));
-                if (next.isAfter(Instant.now())) {
-                    throw new UserFacingException("Du kannst in „" + category.name() + "“ erst wieder <t:" + next.getEpochSecond()
-                            + ":R> ein Ticket öffnen.");
-                }
+                    : "Du hast in „" + category.name() + "“ schon " + category.maxOpen() + " offene Tickets.";
+            if (category.cooldownMinutes() <= 0) {
+                throw new UserFacingException(limit);
+            }
+            Optional<Instant> newest = tickets.newestOpenCreated(guild.getIdLong(), member.getIdLong(), category.id());
+            Instant next = newest.orElse(Instant.EPOCH).plus(Duration.ofMinutes(category.cooldownMinutes()));
+            if (next.isAfter(Instant.now())) {
+                throw new UserFacingException(limit + " Ein weiteres kannst du <t:" + next.getEpochSecond()
+                        + ":R> öffnen, oder sofort, sobald eins geschlossen ist.");
             }
         }
     }
@@ -450,6 +451,11 @@ public final class TicketService {
     }
 
     void decide(Ticket ticket, Member actor, boolean accept, String reason) {
+        Category category = categoryOf(ticket);
+        decide(ticket, actor, accept, reason, category == null || category.acceptRoleId() == null ? List.of() : List.of(category.acceptRoleId()));
+    }
+
+    void decide(Ticket ticket, Member actor, boolean accept, String reason, List<Long> roleIds) {
         requireStaff(actor, ticket);
         if (ticket.applicationState() != ApplicationState.PENDING) {
             throw new UserFacingException("Über diese Bewerbung wurde bereits entschieden.");
@@ -461,16 +467,24 @@ public final class TicketService {
         tickets.event(ticket.id(), accept ? EventType.ACCEPTED : EventType.DENIED, actor.getIdLong(), ticket.creatorId(), reason);
         Ticket updated = tickets.find(ticket.id()).orElseThrow();
         List<String> problems = new ArrayList<>();
-        if (accept && category != null && category.acceptRoleId() != null) {
-            Role role = guild.getRoleById(category.acceptRoleId());
-            Member applicant = guild.getMemberById(ticket.creatorId());
-            if (role == null || applicant == null) {
-                problems.add("Die Rolle konnte nicht vergeben werden, weil die Rolle oder die Person nicht mehr auf dem Server ist.");
-            } else {
-                try {
-                    guild.addRoleToMember(applicant, role).reason("Bewerbung in Ticket #" + ticket.number() + " angenommen").complete();
-                } catch (ErrorResponseException | InsufficientPermissionException | net.dv8tion.jda.api.exceptions.HierarchyException e) {
-                    problems.add("Die Rolle " + role.getAsMention() + " konnte nicht vergeben werden. Steht die Bot-Rolle über ihr?");
+        List<String> granted = new ArrayList<>();
+        if (accept && !roleIds.isEmpty()) {
+            Member applicant = member(guild, ticket.creatorId());
+            for (long roleId : roleIds) {
+                Role role = guild.getRoleById(roleId);
+                if (role == null) {
+                    problems.add("Eine ausgewählte Rolle gibt es nicht mehr.");
+                } else if (applicant == null) {
+                    problems.add("Die Rolle " + role.getAsMention() + " konnte nicht vergeben werden, weil die Person nicht mehr auf dem Server ist.");
+                } else if (role.isManaged() || role.isPublicRole()) {
+                    problems.add("Die Rolle " + role.getAsMention() + " kann nicht vergeben werden.");
+                } else {
+                    try {
+                        guild.addRoleToMember(applicant, role).reason("Bewerbung in Ticket #" + ticket.number() + " angenommen").complete();
+                        granted.add(role.getAsMention());
+                    } catch (ErrorResponseException | InsufficientPermissionException | net.dv8tion.jda.api.exceptions.HierarchyException e) {
+                        problems.add("Die Rolle " + role.getAsMention() + " konnte nicht vergeben werden. Steht die Bot-Rolle über ihr?");
+                    }
                 }
             }
         }
@@ -490,6 +504,7 @@ public final class TicketService {
         sendDm(ticket.creatorId(), TicketRenderer.notice(accept ? TicketRenderer.SUCCESS : Brand.DANGER, dm), List.of());
         post(guild, updated, (accept ? "✅ " : "❌ ") + actor.getAsMention() + " hat die Bewerbung " + (accept ? "angenommen" : "abgelehnt") + "."
                 + (reason == null || reason.isBlank() ? "" : "\n**Begründung:** " + reason.strip())
+                + (granted.isEmpty() ? "" : "\n**Rollen vergeben:** " + String.join(", ", granted))
                 + (problems.isEmpty() ? "" : "\n\n⚠️ " + String.join("\n⚠️ ", problems)));
         if (category != null && category.closeOnDecision()) {
             close(guild, updated, actor.getIdLong(), accept ? "Bewerbung angenommen" : "Bewerbung abgelehnt");
@@ -518,10 +533,6 @@ public final class TicketService {
     Long supporter(Ticket ticket) {
         if (ticket.claimedBy() != null) {
             return ticket.claimedBy();
-        }
-        if (ticket.closedBy() != null && ticket.closedBy() != ticket.creatorId() && jda != null
-                && ticket.closedBy() != jda.getSelfUser().getIdLong()) {
-            return ticket.closedBy();
         }
         return jda == null ? null : tickets.mostActiveStaff(ticket.id(), ticket.creatorId(), jda.getSelfUser().getIdLong()).orElse(null);
     }
@@ -566,6 +577,16 @@ public final class TicketService {
 
     String transcriptUrl(Ticket ticket) {
         return dashboardUrl + "/transcripts/" + ticket.uuid();
+    }
+
+    void deleteClosedTicket(Guild guild, long actorId, Source source, long ticketId) {
+        Ticket ticket = require(guild, ticketId);
+        if (ticket.isOpen()) {
+            throw new UserFacingException("Offene Tickets können nicht gelöscht werden. Schließe das Ticket zuerst.");
+        }
+        deleteTicketData(new Expired(ticket.id(), ticket.guildId(), ticket.uuid()));
+        audit.record(guild, actorId, source, "tickets.delete", "Ticket #" + ticket.number() + " (" + ticket.categoryName()
+                + ") samt Transkript gelöscht", Map.of("ticketId", String.valueOf(ticket.id())));
     }
 
     void deleteTicketData(Expired ticket) {
@@ -839,6 +860,67 @@ public final class TicketService {
             }
         } catch (RuntimeException e) {
             LOG.warn("Closing due ticket requests failed", e);
+        }
+    }
+
+    private void remindInactive() {
+        try {
+            Instant now = Instant.now();
+            for (TicketRepository.Inactive inactive : tickets.inactive(now)) {
+                Ticket ticket = tickets.find(inactive.ticketId()).orElse(null);
+                Guild guild = ticket == null ? null : jda.getGuildById(ticket.guildId());
+                TextChannel channel = guild == null || ticket.channelId() == null ? null : guild.getTextChannelById(ticket.channelId());
+                tickets.markInactivityNotified(inactive.ticketId(), now);
+                if (channel == null) {
+                    continue;
+                }
+                Instant closeAt = inactive.closeHours() == null ? null : now.plus(Duration.ofHours(inactive.closeHours()));
+                try {
+                    Message message = channel.sendMessage(TicketRenderer.inactivity(ticket, inactive.message(), inactive.hours(), closeAt)).complete();
+                    if (closeAt != null) {
+                        long botId = guild.getSelfMember().getIdLong();
+                        tickets.setCloseRequest(ticket.id(), botId, "Keine Aktivität seit " + inactive.hours() + " Stunden", closeAt,
+                                message.getIdLong());
+                        tickets.event(ticket.id(), EventType.CLOSE_REQUESTED, botId, null, "Inaktivität · " + inactive.closeHours() + " Std.");
+                    }
+                } catch (ErrorResponseException | InsufficientPermissionException e) {
+                    LOG.debug("Could not post inactivity reminder in ticket {}", ticket.id(), e);
+                }
+            }
+        } catch (RuntimeException e) {
+            LOG.warn("Sending inactivity reminders failed", e);
+        }
+    }
+
+    private void onActivity(long ticketId, Instant at) {
+        tickets.touchActivity(ticketId, at);
+        JDA current = jda;
+        if (current == null) {
+            return;
+        }
+        long botId = current.getSelfUser().getIdLong();
+        tickets.find(ticketId)
+                .filter(ticket -> ticket.isOpen() && ticket.closeRequestUntil() != null && ticket.closeRequestBy() != null
+                        && ticket.closeRequestBy() == botId)
+                .ifPresent(ticket -> {
+                    tickets.clearCloseRequest(ticket.id());
+                    Guild guild = current.getGuildById(ticket.guildId());
+                    TextChannel channel = guild == null || ticket.channelId() == null ? null : guild.getTextChannelById(ticket.channelId());
+                    if (channel != null) {
+                        disableCloseRequest(channel, ticket, null);
+                    }
+                });
+    }
+
+    private static Member member(Guild guild, long userId) {
+        Member cached = guild.getMemberById(userId);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            return guild.retrieveMemberById(userId).complete();
+        } catch (ErrorResponseException e) {
+            return null;
         }
     }
 

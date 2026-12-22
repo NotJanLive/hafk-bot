@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import de.notjan.bot.access.AccessService;
+import de.notjan.bot.access.ModuleAccess;
 import de.notjan.bot.api.ApiException;
 import de.notjan.bot.modules.tickets.Ticket.Answer;
 import de.notjan.bot.modules.tickets.TicketConfig.Settings;
@@ -175,8 +176,8 @@ final class TranscriptService {
                 ticket.applicationState() == null ? null : ticket.applicationState().name(), ticket.answers(),
                 rating == null ? null : new RatingDto(rating.stars(), viewer == Viewer.CREATOR ? null : rating.comment(),
                         id(rating.supporterId()), rating.createdAt()));
-        return new TranscriptDto(new GuildDto(guild.getId(), guild.getName(), guild.getIconUrl()), dto, users, roles, channels, events,
-                messages, viewer.name(), hidden);
+        return new TranscriptDto(new GuildDto(guild.getId(), guild.getName(), guild.getIconUrl()), dto, users, roles, channels,
+                events, messages, viewer.name(), viewer == Viewer.CREATOR ? 0 : hidden);
     }
 
     AssetFile asset(String uuid, long assetId, long userId) {
@@ -206,7 +207,7 @@ final class TranscriptService {
     }
 
     private Viewer viewerRole(Guild guild, Member member, Ticket ticket) {
-        if (access.check(guild, member.getIdLong()).isPresent()) {
+        if (access.levels(guild, member).getOrDefault("tickets", ModuleAccess.Level.NONE) != ModuleAccess.Level.NONE) {
             return Viewer.MANAGER;
         }
         Settings settings = config.settings(guild.getIdLong());
@@ -222,10 +223,20 @@ final class TranscriptService {
                 .orElse(false)) {
             return Viewer.STAFF;
         }
-        if (ticket != null && ticket.creatorId() == member.getIdLong() && settings.creatorTranscript()) {
+        if (ticket != null && settings.creatorTranscript() && isParticipant(ticket, member.getIdLong(), roles)) {
             return Viewer.CREATOR;
         }
         return null;
+    }
+
+    private boolean isParticipant(Ticket ticket, long userId, Set<Long> roles) {
+        if (ticket.creatorId() == userId || ticket.openedBy() == userId) {
+            return true;
+        }
+        boolean member = tickets.members(ticket.id()).stream().anyMatch(entry -> entry.type() == TargetType.USER
+                ? entry.targetId() == userId
+                : roles.contains(entry.targetId()));
+        return member || transcripts.participants(ticket.id()).contains(userId);
     }
 
     private Ticket find(String uuid) {

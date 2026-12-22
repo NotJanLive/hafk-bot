@@ -1,6 +1,7 @@
 package de.notjan.bot.modules.tickets;
 
 import de.notjan.bot.access.AccessService;
+import de.notjan.bot.access.ModuleAccess.Level;
 import de.notjan.bot.modules.tickets.TicketConfig.Category;
 import de.notjan.bot.modules.tickets.TicketConfig.Settings;
 import de.notjan.bot.modules.tickets.TicketConfig.TargetType;
@@ -40,7 +41,7 @@ final class TicketPermissions {
     }
 
     boolean isStaff(Member member, Settings settings, Category category) {
-        if (access.check(member.getGuild(), member.getIdLong()).isPresent()) {
+        if (access.can(member.getGuild(), member.getIdLong(), TicketService.MODULE, Level.EDIT)) {
             return true;
         }
         boolean global = usesGlobalTeam(category);
@@ -59,7 +60,7 @@ final class TicketPermissions {
     }
 
     boolean isManager(Member member) {
-        return access.check(member.getGuild(), member.getIdLong()).isPresent();
+        return access.can(member.getGuild(), member.getIdLong(), TicketService.MODULE, Level.EDIT);
     }
 
     Map<Long, Overwrite> overwrites(Guild guild, Ticket ticket, Settings settings, Category category, List<Ticket.Member> members) {
@@ -74,7 +75,7 @@ final class TicketPermissions {
         Set<Long> staffRoles = new HashSet<>();
         if (global) {
             staffRoles.addAll(settings.staffRoleIds());
-            staffRoles.addAll(access.dashboardRoleIds(guild));
+            staffRoles.addAll(access.dashboardRoleIds(guild, TicketService.MODULE, Level.EDIT));
         }
         if (category != null) {
             staffRoles.addAll(category.supportRoleIds());

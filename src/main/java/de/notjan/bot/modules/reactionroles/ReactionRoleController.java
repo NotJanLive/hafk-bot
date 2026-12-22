@@ -1,5 +1,6 @@
 package de.notjan.bot.modules.reactionroles;
 
+import de.notjan.bot.audit.AuditEntry.Source;
 import de.notjan.bot.api.ApiController;
 import de.notjan.bot.api.GuildGuard;
 import de.notjan.bot.api.GuildGuard.GuildRequest;
@@ -85,18 +86,18 @@ final class ReactionRoleController implements ApiController {
     private void create(Context ctx) {
         GuildRequest request = guard.require(ctx);
         Draft draft = ApiController.readBody(ctx, PanelRequest.class).toDraft(true);
-        ctx.status(201).json(PanelDto.of(request.guild(), service.create(request.guild(), request.userId(), draft)));
+        ctx.status(201).json(PanelDto.of(request.guild(), service.create(request.guild(), request.userId(), Source.DASHBOARD, draft)));
     }
 
     private void update(Context ctx) {
         GuildRequest request = guard.require(ctx);
         Draft draft = ApiController.readBody(ctx, PanelRequest.class).toDraft(false);
-        ctx.json(PanelDto.of(request.guild(), service.update(request.guild(), request.userId(), ApiController.longParam(ctx, "id"), draft)));
+        ctx.json(PanelDto.of(request.guild(), service.update(request.guild(), request.userId(), Source.DASHBOARD, ApiController.longParam(ctx, "id"), draft)));
     }
 
     private void deletePanel(Context ctx) {
         GuildRequest request = guard.require(ctx);
-        service.delete(request.guild(), request.userId(), ApiController.longParam(ctx, "id"),
+        service.delete(request.guild(), request.userId(), Source.DASHBOARD, ApiController.longParam(ctx, "id"),
                 Boolean.parseBoolean(ctx.queryParam("deleteMessage")));
         ctx.status(204);
     }

@@ -23,14 +23,18 @@ public final class EmbedTemplateRepository {
                 rs.getLong("guild_id"),
                 rs.getString("name"),
                 read(rs.getString("payload")),
+                rs.getBoolean("shared"),
                 rs.getLong("created_by"),
                 rs.getTimestamp("created_at").toInstant(),
                 rs.getTimestamp("updated_at").toInstant());
     }
 
-    public List<EmbedTemplate> list(long guildId) {
-        return jdbi.withHandle(handle -> handle.createQuery("SELECT * FROM embed_templates WHERE guild_id = :guildId ORDER BY name")
+    public List<EmbedTemplate> list(long guildId, long viewerId) {
+        return jdbi.withHandle(handle -> handle.createQuery("""
+                        SELECT * FROM embed_templates WHERE guild_id = :guildId AND (shared = TRUE OR created_by = :viewerId)
+                        ORDER BY shared DESC, name""")
                 .bind("guildId", guildId)
+                .bind("viewerId", viewerId)
                 .map(mapper)
                 .list());
     }
@@ -51,24 +55,26 @@ public final class EmbedTemplateRepository {
                 .findOne());
     }
 
-    public long insert(long guildId, String name, MessagePayload payload, long createdBy) {
+    public long insert(long guildId, String name, MessagePayload payload, boolean shared, long createdBy) {
         return jdbi.withHandle(handle -> handle.createUpdate("""
-                        INSERT INTO embed_templates (guild_id, name, payload, created_by)
-                        VALUES (:guildId, :name, :payload, :createdBy)""")
+                        INSERT INTO embed_templates (guild_id, name, payload, shared, created_by)
+                        VALUES (:guildId, :name, :payload, :shared, :createdBy)""")
                 .bind("guildId", guildId)
                 .bind("name", name)
                 .bind("payload", write(payload))
+                .bind("shared", shared)
                 .bind("createdBy", createdBy)
                 .executeAndReturnGeneratedKeys("id")
                 .mapTo(Long.class)
                 .one());
     }
 
-    public void update(long id, String name, MessagePayload payload) {
-        jdbi.useHandle(handle -> handle.createUpdate("UPDATE embed_templates SET name = :name, payload = :payload WHERE id = :id")
+    public void update(long id, String name, MessagePayload payload, boolean shared) {
+        jdbi.useHandle(handle -> handle.createUpdate("UPDATE embed_templates SET name = :name, payload = :payload, shared = :shared WHERE id = :id")
                 .bind("id", id)
                 .bind("name", name)
                 .bind("payload", write(payload))
+                .bind("shared", shared)
                 .execute());
     }
 

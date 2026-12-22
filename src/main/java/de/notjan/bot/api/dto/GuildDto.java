@@ -1,6 +1,7 @@
 package de.notjan.bot.api.dto;
 
 import de.notjan.bot.access.DashboardAccess.Grant;
+import de.notjan.bot.access.ModuleAccess.Level;
 import net.dv8tion.jda.api.Permission;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.Member;
@@ -12,6 +13,7 @@ import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 
 public final class GuildDto {
 
@@ -31,18 +33,20 @@ public final class GuildDto {
             String iconUrl,
             int memberCount,
             Grant grant,
+            Map<String, Level> permissions,
             BotMember bot,
             List<Channel> channels,
             List<RoleView> roles
     ) {
 
-        public static Detail of(Guild guild, Grant grant) {
+        public static Detail of(Guild guild, Grant grant, Map<String, Level> permissions) {
             return new Detail(
                     guild.getId(),
                     guild.getName(),
                     guild.getIconUrl(),
                     guild.getMemberCount(),
                     grant,
+                    permissions,
                     BotMember.of(guild.getSelfMember()),
                     guild.getChannels().stream().map(Channel::of).toList(),
                     guild.getRoles().stream()

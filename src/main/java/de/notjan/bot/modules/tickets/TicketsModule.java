@@ -61,12 +61,12 @@ public final class TicketsModule implements BotModule {
 
     @Override
     public List<SlashCommand> commands() {
-        return List.of(new TicketCommand(service));
+        return List.of(new TicketCommand(service, repository, access));
     }
 
     @Override
     public List<ComponentHandler> componentHandlers() {
-        return List.of(new TicketComponentHandler(service, forms));
+        return List.of(new TicketComponentHandler(service, forms, access));
     }
 
     @Override

@@ -12,26 +12,33 @@ import de.notjan.bot.message.MessagePayload.Media;
 import de.notjan.bot.util.Replies;
 import de.notjan.bot.util.UserFacingException;
 import net.dv8tion.jda.api.components.label.Label;
+import net.dv8tion.jda.api.components.selections.StringSelectMenu;
 import net.dv8tion.jda.api.components.textinput.TextInput;
 import net.dv8tion.jda.api.components.textinput.TextInputStyle;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent;
+import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
+import net.dv8tion.jda.api.interactions.callbacks.IReplyCallback;
 import net.dv8tion.jda.api.interactions.modals.ModalMapping;
 import net.dv8tion.jda.api.modals.Modal;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
-final class EmbedModalHandler implements ComponentHandler {
+final class EmbedComponentHandler implements ComponentHandler {
 
     static final String NAMESPACE = "embed";
     private static final int MODAL_DESCRIPTION_LIMIT = 4000;
 
+    private static final Map<String, String> TITLES = new ConcurrentHashMap<>();
+
     private final EmbedService embeds;
     private final AccessService access;
 
-    EmbedModalHandler(EmbedService embeds, AccessService access) {
+    EmbedComponentHandler(EmbedService embeds, AccessService access) {
         this.embeds = embeds;
         this.access = access;
     }
@@ -41,18 +48,72 @@ final class EmbedModalHandler implements ComponentHandler {
         return NAMESPACE;
     }
 
-    static Modal createModal(long channelId) {
-        return modal(ComponentId.of(NAMESPACE, "create", channelId), "Neues Embed", Embed.EMPTY);
+    static void rememberTitle(long userId, long channelId, String title) {
+        String key = userId + ":" + channelId;
+        if (title == null || title.isBlank()) {
+            TITLES.remove(key);
+        } else {
+            TITLES.put(key, title.strip());
+        }
+    }
+
+    static Modal createModal(long channelId, boolean titleNamesPost) {
+        return modal(ComponentId.of(NAMESPACE, "create", channelId), titleNamesPost ? "Neuer Forum-Beitrag" : "Neues Embed", Embed.EMPTY,
+                titleNamesPost);
     }
 
     static Modal editModal(BotMessage message) {
-        return modal(ComponentId.of(NAMESPACE, "edit", message.id()), "Embed bearbeiten", message.payload().firstEmbed());
+        return modal(ComponentId.of(NAMESPACE, "edit", message.id()), "Embed bearbeiten", message.payload().firstEmbed(), false);
     }
 
-    private static Modal modal(ComponentId id, String title, Embed prefill) {
+    static Modal templateModal(BotMessage message) {
+        String name = message.label().length() > EmbedService.MAX_NAME ? message.label().substring(0, EmbedService.MAX_NAME) : message.label();
+        return Modal.create(ComponentId.of(NAMESPACE, "save", message.id()).toString(), "Als Vorlage speichern")
+                .addComponents(
+                        Label.of("Name der Vorlage", TextInput.create("name", TextInputStyle.SHORT)
+                                .setRequiredRange(1, EmbedService.MAX_NAME)
+                                .setValue(name)
+                                .build()),
+                        Label.of("Sichtbarkeit", StringSelectMenu.create("visibility")
+                                .addOption("Global", "shared", "Alle mit Zugriff auf Embeds sehen die Vorlage")
+                                .addOption("Privat", "private", "Nur du siehst die Vorlage")
+                                .setDefaultValues("shared")
+                                .build()))
+                .build();
+    }
+
+    static void askDelete(IReplyCallback event, BotMessage message) {
+        Replies.confirm(event, "**„" + message.label() + "“ wirklich löschen?**\n" + message.jumpUrl()
+                        + "\n\nDie Nachricht wird in Discord und aus der Liste im Dashboard entfernt. Das lässt sich nicht rückgängig machen.",
+                ComponentId.of(NAMESPACE, "delete", message.id()), ComponentId.of(NAMESPACE, "keep"));
+    }
+
+    @Override
+    public void onButton(ButtonInteractionEvent event, ComponentId id) {
+        Guild guild = event.getGuild();
+        long userId = event.getUser().getIdLong();
+        EmbedCommand.requireAccess(access, guild, userId);
+        event.deferEdit().queue();
+        String result = switch (id.action()) {
+            case "delete" -> {
+                BotMessage message = embeds.requireSent(guild.getIdLong(), id.longArg(0));
+                embeds.deleteSent(guild, userId, Source.DISCORD, message.id(), true);
+                yield "Embed „" + message.label() + "“ gelöscht.";
+            }
+            case "keep" -> "Nichts gelöscht.";
+            default -> throw new UserFacingException("Unbekannte Aktion.");
+        };
+        Replies.resolve(event, result);
+    }
+
+    private static Modal modal(ComponentId id, String title, Embed prefill, boolean titleNamesPost) {
         return Modal.create(id.toString(), title)
                 .addComponents(
-                        Label.of("Titel", input("title", TextInputStyle.SHORT, 256, prefill.title(), null)),
+                        titleNamesPost
+                                ? Label.of("Titel", "Wird auch der Titel des Forum-Beitrags", TextInput.create("title", TextInputStyle.SHORT)
+                                        .setRequiredRange(1, 100)
+                                        .build())
+                                : Label.of("Titel", input("title", TextInputStyle.SHORT, 256, prefill.title(), null)),
                         Label.of("Beschreibung", input("description", TextInputStyle.PARAGRAPH, MODAL_DESCRIPTION_LIMIT,
                                 prefill.description(), "Markdown wird unterstützt")),
                         Label.of("Farbe", "Hex-Code, z. B. #5B6CFF",
@@ -81,6 +142,11 @@ final class EmbedModalHandler implements ComponentHandler {
         long userId = event.getUser().getIdLong();
         EmbedCommand.requireAccess(access, guild, userId);
 
+        if ("save".equals(id.action())) {
+            saveTemplate(event, guild, userId, id.longArg(0));
+            return;
+        }
+
         String title = value(event, "title");
         String description = value(event, "description");
         Integer color = parseColor(value(event, "color"));
@@ -92,7 +158,17 @@ final class EmbedModalHandler implements ComponentHandler {
             case "create" -> {
                 Embed embed = new Embed(title, description, null, color, null, null,
                         footer == null ? null : new Footer(footer, null), null, image == null ? null : new Media(image), List.of());
-                BotMessage sent = embeds.send(guild, userId, Source.DISCORD, id.longArg(0), null, new MessagePayload(null, List.of(embed)));
+                long channelId = id.longArg(0);
+                boolean forum = EmbedCommand.isForum(guild.getGuildChannelById(channelId));
+                String postTitle = TITLES.remove(userId + ":" + channelId);
+                if (postTitle == null && forum) {
+                    postTitle = title;
+                }
+                if (postTitle == null && forum) {
+                    throw new UserFacingException("Für einen Forum-Beitrag brauchst du einen Titel: gib `title` im Befehl oder einen Embed-Titel an.");
+                }
+                BotMessage sent = embeds.send(guild, userId, Source.DISCORD, channelId, null, postTitle, null,
+                        new MessagePayload(null, List.of(embed)));
                 Replies.success(event, "Embed gesendet: " + sent.jumpUrl() + "\nIm Dashboard kannst du alles weitere anpassen.");
             }
             case "edit" -> {
@@ -113,6 +189,15 @@ final class EmbedModalHandler implements ComponentHandler {
             }
             default -> Replies.error(event, "Unbekannte Aktion.");
         }
+    }
+
+    private void saveTemplate(ModalInteractionEvent event, Guild guild, long userId, long messageId) {
+        BotMessage message = embeds.requireSent(guild.getIdLong(), messageId);
+        ModalMapping visibility = event.getValue("visibility");
+        boolean shared = visibility == null || !visibility.getAsStringList().contains("private");
+        event.deferReply(true).queue();
+        EmbedTemplate template = embeds.createTemplate(guild, userId, Source.DISCORD, value(event, "name"), message.payload(), shared);
+        Replies.success(event, "Vorlage „" + template.name() + "“ gespeichert. Du sendest sie mit `/embed template`.");
     }
 
     private static String value(ModalInteractionEvent event, String id) {
