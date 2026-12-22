@@ -65,12 +65,15 @@ public final class TicketConfigRepository {
                             rs.getBoolean("dm_on_close"),
                             rs.getBoolean("creator_transcript"),
                             rs.getObject("retention_days", Integer.class),
+                            rs.getObject("inactivity_hours", Integer.class),
+                            rs.getObject("inactivity_close_hours", Integer.class),
+                            rs.getString("inactivity_message"),
                             staff,
                             viewers))
                     .findOne()
                     .orElseGet(() -> new Settings(guildId, null, defaults.closeDelaySeconds(), defaults.closeRequestHours(),
                             defaults.creatorCanClose(), defaults.claimLock(), defaults.transferToAnyone(), defaults.notesEnabled(),
-                            defaults.ratingsEnabled(), defaults.dmOnClose(), defaults.creatorTranscript(), null, staff, viewers));
+                            defaults.ratingsEnabled(), defaults.dmOnClose(), defaults.creatorTranscript(), null, null, null, null, staff, viewers));
         });
     }
 
@@ -79,15 +82,18 @@ public final class TicketConfigRepository {
             handle.createUpdate("""
                             INSERT INTO ticket_settings (guild_id, log_channel_id, close_delay_seconds, close_request_hours, creator_can_close,
                                                          claim_lock, transfer_to_anyone, notes_enabled, ratings_enabled, dm_on_close,
-                                                         creator_transcript, retention_days)
+                                                         creator_transcript, retention_days, inactivity_hours, inactivity_close_hours,
+                                                         inactivity_message)
                             VALUES (:guildId, :logChannelId, :closeDelay, :closeRequestHours, :creatorCanClose, :claimLock, :transferToAnyone,
-                                    :notesEnabled, :ratingsEnabled, :dmOnClose, :creatorTranscript, :retentionDays)
+                                    :notesEnabled, :ratingsEnabled, :dmOnClose, :creatorTranscript, :retentionDays, :inactivityHours,
+                                    :inactivityCloseHours, :inactivityMessage)
                             ON DUPLICATE KEY UPDATE log_channel_id = VALUES(log_channel_id), close_delay_seconds = VALUES(close_delay_seconds),
                                 close_request_hours = VALUES(close_request_hours), creator_can_close = VALUES(creator_can_close),
                                 claim_lock = VALUES(claim_lock), transfer_to_anyone = VALUES(transfer_to_anyone),
                                 notes_enabled = VALUES(notes_enabled), ratings_enabled = VALUES(ratings_enabled),
                                 dm_on_close = VALUES(dm_on_close), creator_transcript = VALUES(creator_transcript),
-                                retention_days = VALUES(retention_days)""")
+                                retention_days = VALUES(retention_days), inactivity_hours = VALUES(inactivity_hours),
+                                inactivity_close_hours = VALUES(inactivity_close_hours), inactivity_message = VALUES(inactivity_message)""")
                     .bind("guildId", settings.guildId())
                     .bind("logChannelId", settings.logChannelId())
                     .bind("closeDelay", settings.closeDelaySeconds())
@@ -100,6 +106,9 @@ public final class TicketConfigRepository {
                     .bind("dmOnClose", settings.dmOnClose())
                     .bind("creatorTranscript", settings.creatorTranscript())
                     .bind("retentionDays", settings.retentionDays())
+                    .bind("inactivityHours", settings.inactivityHours())
+                    .bind("inactivityCloseHours", settings.inactivityCloseHours())
+                    .bind("inactivityMessage", settings.inactivityMessage())
                     .execute();
             handle.createUpdate("DELETE FROM ticket_access WHERE guild_id = :guildId").bind("guildId", settings.guildId()).execute();
             insertAccess(handle, settings.guildId(), AccessKind.STAFF, settings.staff());
@@ -346,7 +355,8 @@ public final class TicketConfigRepository {
             handle.createUpdate("""
                             UPDATE ticket_settings SET log_channel_id = NULL, close_delay_seconds = 5, close_request_hours = 24,
                                 creator_can_close = TRUE, claim_lock = FALSE, transfer_to_anyone = FALSE, notes_enabled = TRUE,
-                                ratings_enabled = TRUE, dm_on_close = TRUE, creator_transcript = FALSE, retention_days = NULL
+                                ratings_enabled = TRUE, dm_on_close = TRUE, creator_transcript = FALSE, retention_days = NULL,
+                                inactivity_hours = NULL, inactivity_close_hours = NULL, inactivity_message = NULL
                             WHERE guild_id = :guildId""")
                     .bind("guildId", guildId)
                     .execute();

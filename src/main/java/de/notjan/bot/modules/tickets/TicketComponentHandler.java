@@ -1,5 +1,8 @@
 package de.notjan.bot.modules.tickets;
 
+import de.notjan.bot.access.AccessService;
+import de.notjan.bot.access.ModuleAccess.Level;
+import de.notjan.bot.audit.AuditEntry.Source;
 import de.notjan.bot.core.component.ComponentHandler;
 import de.notjan.bot.core.component.ComponentId;
 import de.notjan.bot.modules.tickets.TicketConfig.Category;
@@ -11,10 +14,12 @@ import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
 import net.dv8tion.jda.api.components.label.Label;
+import net.dv8tion.jda.api.components.selections.EntitySelectMenu;
 import net.dv8tion.jda.api.components.textinput.TextInput;
 import net.dv8tion.jda.api.components.textinput.TextInputStyle;
 import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.Message;
+import net.dv8tion.jda.api.entities.Role;
 import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.entities.emoji.Emoji;
 import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent;
@@ -35,10 +40,12 @@ final class TicketComponentHandler implements ComponentHandler {
 
     private final TicketService service;
     private final TicketForms forms;
+    private final AccessService access;
 
-    TicketComponentHandler(TicketService service, TicketForms forms) {
+    TicketComponentHandler(TicketService service, TicketForms forms, AccessService access) {
         this.service = service;
         this.forms = forms;
+        this.access = access;
     }
 
     @Override
@@ -64,6 +71,17 @@ final class TicketComponentHandler implements ComponentHandler {
     @Override
     public void onButton(ButtonInteractionEvent event, ComponentId id) {
         switch (id.action()) {
+            case "keep" -> {
+                event.deferEdit().queue();
+                Replies.resolve(event, "Nichts gelöscht.");
+            }
+            case "delete" -> {
+                event.deferEdit().queue();
+                long userId = event.getUser().getIdLong();
+                access.require(event.getGuild(), userId, TicketService.MODULE, Level.EDIT);
+                service.deleteClosedTicket(event.getGuild(), userId, Source.DISCORD, id.longArg(0));
+                Replies.resolve(event, "Das Ticket wurde samt Transkript gelöscht.");
+            }
             case "open" -> startOpen(event, event.getMember(), service.requireCategory(event.getGuild(), id.longArg(0)));
             case "confirm" -> {
                 Category category = service.requireCategory(event.getGuild(), id.longArg(0));
@@ -81,7 +99,7 @@ final class TicketComponentHandler implements ComponentHandler {
                 Ticket ticket = service.requireOpen(event.getGuild(), id.longArg(0));
                 service.requireCanClose(ticket, event.getMember());
                 event.replyModal(reasonModal(TicketRenderer.id("closem", ticket.id()), "Ticket #" + ticket.number() + " schließen",
-                        "Grund (optional)", "z. B. Problem gelöst")).queue();
+                        "Grund (optional)", "z. B. Problem gelöst").build()).queue();
             }
             case "claim" -> {
                 defer(event);
@@ -118,9 +136,21 @@ final class TicketComponentHandler implements ComponentHandler {
                 Ticket ticket = service.requireOpen(event.getGuild(), id.longArg(0));
                 service.requireStaff(event.getMember(), ticket);
                 boolean accept = "accept".equals(id.action());
-                event.replyModal(reasonModal(TicketRenderer.id("decide", ticket.id(), accept ? 1 : 0),
+                Modal.Builder modal = reasonModal(TicketRenderer.id("decide", ticket.id(), accept ? 1 : 0),
                         accept ? "Bewerbung annehmen" : "Bewerbung ablehnen", "Begründung (optional, geht per DM raus)",
-                        accept ? "Willkommen im Team!" : "Leider passt es gerade nicht, weil …")).queue();
+                        accept ? "Willkommen im Team!" : "Leider passt es gerade nicht, weil …");
+                if (accept) {
+                    Category category = service.categoryOf(ticket);
+                    EntitySelectMenu.Builder roles = EntitySelectMenu.create("roles", EntitySelectMenu.SelectTarget.ROLE)
+                            .setRequiredRange(0, 5)
+                            .setRequired(false)
+                            .setPlaceholder("Keine Rolle vergeben");
+                    if (category != null && category.acceptRoleId() != null) {
+                        roles.setDefaultValues(EntitySelectMenu.DefaultValue.role(category.acceptRoleId()));
+                    }
+                    modal.addComponents(Label.of("Rollen für die Person", roles.build()));
+                }
+                event.replyModal(modal.build()).queue();
             }
             case "rate" -> {
                 int stars = Integer.parseInt(id.arg(1));
@@ -169,7 +199,13 @@ final class TicketComponentHandler implements ComponentHandler {
                 defer(event);
                 Ticket ticket = service.requireOpen(event.getGuild(), id.longArg(0));
                 boolean accept = "1".equals(id.arg(1));
-                service.decide(ticket, event.getMember(), accept, value(event, "reason"));
+                ModalMapping roles = event.getValue("roles");
+                if (accept && roles != null) {
+                    service.decide(ticket, event.getMember(), true, value(event, "reason"),
+                            roles.getAsMentions().getRoles().stream().map(Role::getIdLong).toList());
+                } else {
+                    service.decide(ticket, event.getMember(), accept, value(event, "reason"));
+                }
                 Replies.success(event, accept ? "✅ Bewerbung angenommen." : "❌ Bewerbung abgelehnt.");
             }
             case "ratem" -> {
@@ -214,14 +250,13 @@ final class TicketComponentHandler implements ComponentHandler {
         Replies.success(event, "🎫 Dein Ticket wurde erstellt: <#" + ticket.channelId() + ">");
     }
 
-    private static Modal reasonModal(String id, String title, String label, String placeholder) {
+    private static Modal.Builder reasonModal(String id, String title, String label, String placeholder) {
         return Modal.create(id, TicketRenderer.truncate(title, 45))
                 .addComponents(Label.of(label, TextInput.create("reason", TextInputStyle.PARAGRAPH)
                         .setRequired(false)
                         .setMaxLength(1000)
                         .setPlaceholder(placeholder)
-                        .build()))
-                .build();
+                        .build()));
     }
 
     private static void defer(IReplyCallback event) {

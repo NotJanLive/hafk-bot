@@ -158,6 +158,29 @@ final class TicketRenderer {
                 .build();
     }
 
+    static final String DEFAULT_INACTIVITY_MESSAGE = "Hey {user}, in diesem Ticket ist seit {hours} Stunden nichts mehr passiert. "
+            + "Brauchst du noch Hilfe? Dann schreib einfach eine Nachricht.";
+
+    static MessageCreateData inactivity(Ticket ticket, String template, int hours, Instant closeAt) {
+        String text = (template == null || template.isBlank() ? DEFAULT_INACTIVITY_MESSAGE : template)
+                .replace("{user}", "<@" + ticket.creatorId() + ">")
+                .replace("{hours}", String.valueOf(hours))
+                .replace("{ticket}", "#" + ticket.number());
+        if (closeAt != null) {
+            text += "\n\nWenn bis <t:" + closeAt.getEpochSecond() + ":f> (<t:" + closeAt.getEpochSecond()
+                    + ":R>) keine Antwort kommt, wird das Ticket automatisch geschlossen.";
+        }
+        MessageCreateBuilder message = new MessageCreateBuilder()
+                .setContent("<@" + ticket.creatorId() + ">")
+                .setEmbeds(new EmbedBuilder().setColor(Brand.WARNING).setTitle("⏰ Noch da?").setDescription(truncate(text, 4096)).build());
+        if (closeAt != null) {
+            message.setComponents(ActionRow.of(
+                    Button.success(id("crc", ticket.id()), "Kann geschlossen werden").withEmoji(Emoji.fromUnicode("✅")),
+                    Button.secondary(id("crd", ticket.id()), "Offen lassen").withEmoji(Emoji.fromUnicode("✋"))));
+        }
+        return message.build();
+    }
+
     static MessageEmbed notice(String text) {
         return new EmbedBuilder().setColor(Brand.PRIMARY).setDescription(truncate(text, 4096)).build();
     }

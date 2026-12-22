@@ -2,6 +2,11 @@ package de.notjan.bot;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.notjan.bot.access.AccessService;
+import de.notjan.bot.access.PermissionRepository;
+import de.notjan.bot.modules.welcome.WelcomeModule;
+import de.notjan.bot.modules.welcome.WelcomeRepository;
+import de.notjan.bot.modules.welcome.WelcomeService;
+import de.notjan.bot.api.controller.PermissionController;
 import de.notjan.bot.api.ApiContext;
 import de.notjan.bot.api.ApiController;
 import de.notjan.bot.api.ApiServer;
@@ -67,7 +72,7 @@ public final class HAFKBot {
         GuildSettingsService settings = new GuildSettingsService(new GuildSettingsRepository(database.jdbi()));
         AuditLogService audit = new AuditLogService(new AuditLogRepository(database.jdbi()), json);
         SettingsUpdater settingsUpdater = new SettingsUpdater(settings, audit);
-        AccessService access = new AccessService(settings);
+        AccessService access = new AccessService(settings, new PermissionRepository(database.jdbi()));
 
         BotMessageRepository messageRepository = new BotMessageRepository(database.jdbi(), json);
         BotChannelRepository channelRepository = new BotChannelRepository(database.jdbi());
@@ -76,9 +81,10 @@ public final class HAFKBot {
         List<BotModule> modules = List.of(
                 new SetupModule(settings, config.dashboardUrl()),
                 new EmbedsModule(new EmbedService(messages, new EmbedTemplateRepository(database.jdbi(), json), audit), access),
-                new ReactionRolesModule(new ReactionRoleService(new ReactionRoleRepository(database.jdbi()), messages, audit)),
+                new ReactionRolesModule(new ReactionRoleService(new ReactionRoleRepository(database.jdbi()), messages, audit), access),
                 new PollsModule(new PollService(new PollRepository(database.jdbi()), messages, audit, access, config.api().token())),
-                new TicketsModule(database.jdbi(), json, messages, channelRepository, audit, access, config.dashboardUrl(), config.storageDir())
+                new TicketsModule(database.jdbi(), json, messages, channelRepository, audit, access, config.dashboardUrl(), config.storageDir()),
+                new WelcomeModule(new WelcomeService(new WelcomeRepository(database.jdbi(), json), audit), access)
         );
         ModuleRegistry registry = new ModuleRegistry(modules);
 
@@ -105,6 +111,7 @@ public final class HAFKBot {
         List<ApiController> controllers = new ArrayList<>(List.of(
                 new SystemController(jda, access, settings),
                 new GuildController(guard, settings, settingsUpdater, audit, channelRepository),
+                new PermissionController(guard, access, audit),
                 new ResetController(guard, reset)));
         controllers.addAll(registry.apiControllers(new ApiContext(jda, guard)));
         ApiServer api = ApiServer.start(config.api(), json, controllers);

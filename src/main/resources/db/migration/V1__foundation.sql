@@ -18,6 +18,18 @@ CREATE TABLE guild_dashboard_roles
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_unicode_ci;
 
+CREATE TABLE guild_dashboard_permissions
+(
+    guild_id BIGINT      NOT NULL,
+    role_id  BIGINT      NOT NULL,
+    module   VARCHAR(32) NOT NULL,
+    level    VARCHAR(8)  NOT NULL,
+    PRIMARY KEY (guild_id, role_id, module),
+    CONSTRAINT fk_dashboard_permissions_guild FOREIGN KEY (guild_id) REFERENCES guild_settings (guild_id) ON DELETE CASCADE
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci;
+
 CREATE TABLE audit_log
 (
     id         BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -71,6 +83,7 @@ CREATE TABLE embed_templates
     guild_id   BIGINT       NOT NULL,
     name       VARCHAR(100) NOT NULL,
     payload    LONGTEXT     NOT NULL CHECK (JSON_VALID(payload)),
+    shared     BOOLEAN      NOT NULL DEFAULT TRUE,
     created_by BIGINT       NOT NULL,
     created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -201,6 +214,9 @@ CREATE TABLE ticket_settings
     dm_on_close         BOOLEAN      NOT NULL DEFAULT TRUE,
     creator_transcript  BOOLEAN      NOT NULL DEFAULT FALSE,
     retention_days      INT          NULL,
+    inactivity_hours    INT          NULL,
+    inactivity_close_hours INT       NULL,
+    inactivity_message  VARCHAR(1000) NULL,
     updated_at          TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
@@ -335,6 +351,8 @@ CREATE TABLE tickets
     close_request_until      TIMESTAMP(3)  NULL,
     close_request_message_id BIGINT        NULL,
     first_response_at        TIMESTAMP(3)  NULL,
+    last_activity_at         TIMESTAMP(3)  NULL,
+    inactivity_notified_at   TIMESTAMP(3)  NULL,
     created_at               TIMESTAMP(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     closed_at                TIMESTAMP(3)  NULL,
     closed_by                BIGINT        NULL,
@@ -438,6 +456,32 @@ CREATE TABLE ticket_blacklist
     created_by  BIGINT       NOT NULL,
     created_at  TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     PRIMARY KEY (guild_id, target_type, target_id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE welcome_settings
+(
+    guild_id      BIGINT       NOT NULL PRIMARY KEY,
+    enabled       BOOLEAN      NOT NULL DEFAULT FALSE,
+    channel_id    BIGINT       NULL,
+    payload       LONGTEXT     NULL CHECK (payload IS NULL OR JSON_VALID(payload)),
+    dm_enabled    BOOLEAN      NOT NULL DEFAULT FALSE,
+    dm_payload    LONGTEXT     NULL CHECK (dm_payload IS NULL OR JSON_VALID(dm_payload)),
+    leave_enabled BOOLEAN      NOT NULL DEFAULT FALSE,
+    leave_channel_id BIGINT    NULL,
+    leave_payload LONGTEXT     NULL CHECK (leave_payload IS NULL OR JSON_VALID(leave_payload)),
+    ignore_bots   BOOLEAN      NOT NULL DEFAULT TRUE,
+    updated_at    TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE welcome_roles
+(
+    guild_id BIGINT NOT NULL,
+    role_id  BIGINT NOT NULL,
+    PRIMARY KEY (guild_id, role_id)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_unicode_ci;

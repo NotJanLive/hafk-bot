@@ -4,10 +4,12 @@ import de.notjan.bot.access.AccessService;
 import de.notjan.bot.api.ApiContext;
 import de.notjan.bot.api.ApiController;
 import de.notjan.bot.core.BotModule;
+import de.notjan.bot.core.command.MessageCommand;
 import de.notjan.bot.core.command.SlashCommand;
 import de.notjan.bot.core.component.ComponentHandler;
 import de.notjan.bot.reset.ResettableData;
 
+import java.util.Arrays;
 import java.util.List;
 
 public final class EmbedsModule implements BotModule {
@@ -31,8 +33,15 @@ public final class EmbedsModule implements BotModule {
     }
 
     @Override
+    public List<MessageCommand> messageCommands() {
+        return Arrays.stream(EmbedMessageCommand.Action.values())
+                .<MessageCommand>map(action -> new EmbedMessageCommand(embeds, access, action))
+                .toList();
+    }
+
+    @Override
     public List<ComponentHandler> componentHandlers() {
-        return List.of(new EmbedModalHandler(embeds, access));
+        return List.of(new EmbedComponentHandler(embeds, access));
     }
 
     @Override

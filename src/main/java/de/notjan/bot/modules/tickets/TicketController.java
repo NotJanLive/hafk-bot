@@ -22,6 +22,7 @@ import de.notjan.bot.modules.tickets.TicketConfig.TargetType;
 import de.notjan.bot.modules.tickets.TicketConfigService.PanelDraft;
 import de.notjan.bot.modules.tickets.TicketRepository.Page;
 import de.notjan.bot.modules.tickets.TicketRepository.Query;
+import de.notjan.bot.modules.tickets.TicketRepository.Rating;
 import de.notjan.bot.modules.tickets.TicketRepository.Stats;
 import io.javalin.http.Context;
 import net.dv8tion.jda.api.entities.Guild;
@@ -29,9 +30,11 @@ import net.dv8tion.jda.api.entities.Member;
 import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -85,13 +88,15 @@ final class TicketController implements ApiController {
 
     record SettingsDto(String logChannelId, int closeDelaySeconds, int closeRequestHours, boolean creatorCanClose, boolean claimLock,
                        boolean transferToAnyone, boolean notesEnabled, boolean ratingsEnabled, boolean dmOnClose, boolean creatorTranscript,
-                       Integer retentionDays, List<TargetDto> staff, List<TargetDto> transcriptViewers) {
+                       Integer retentionDays, Integer inactivityHours, Integer inactivityCloseHours, String inactivityMessage,
+                       List<TargetDto> staff, List<TargetDto> transcriptViewers) {
 
         static SettingsDto of(Guild guild, Settings settings) {
             return new SettingsDto(settings.logChannelId() == null ? null : String.valueOf(settings.logChannelId()),
                     settings.closeDelaySeconds(), settings.closeRequestHours(), settings.creatorCanClose(), settings.claimLock(),
                     settings.transferToAnyone(), settings.notesEnabled(), settings.ratingsEnabled(), settings.dmOnClose(),
-                    settings.creatorTranscript(), settings.retentionDays(),
+                    settings.creatorTranscript(), settings.retentionDays(), settings.inactivityHours(), settings.inactivityCloseHours(),
+                    settings.inactivityMessage(),
                     settings.staff().stream().map(target -> TargetDto.of(guild, target)).toList(),
                     settings.transcriptViewers().stream().map(target -> TargetDto.of(guild, target)).toList());
         }
@@ -99,13 +104,13 @@ final class TicketController implements ApiController {
 
     record SettingsRequest(String logChannelId, int closeDelaySeconds, int closeRequestHours, boolean creatorCanClose, boolean claimLock,
                            boolean transferToAnyone, boolean notesEnabled, boolean ratingsEnabled, boolean dmOnClose,
-                           boolean creatorTranscript, Integer retentionDays, List<TargetRequest> staff,
-                           List<TargetRequest> transcriptViewers) {
+                           boolean creatorTranscript, Integer retentionDays, Integer inactivityHours, Integer inactivityCloseHours,
+                           String inactivityMessage, List<TargetRequest> staff, List<TargetRequest> transcriptViewers) {
 
         Settings toSettings(long guildId) {
             return new Settings(guildId, optionalSnowflake(logChannelId, "logChannelId"), closeDelaySeconds, closeRequestHours,
                     creatorCanClose, claimLock, transferToAnyone, notesEnabled, ratingsEnabled, dmOnClose, creatorTranscript, retentionDays,
-                    targets(staff, "staff"), targets(transcriptViewers, "transcriptViewers"));
+                    inactivityHours, inactivityCloseHours, inactivityMessage, targets(staff, "staff"), targets(transcriptViewers, "transcriptViewers"));
         }
     }
 
@@ -184,18 +189,28 @@ final class TicketController implements ApiController {
         }
     }
 
+    record RatingDto(int stars, String comment, UserDto supporter, Instant createdAt) {
+
+        static RatingDto of(Guild guild, Rating rating) {
+            return rating == null ? null : new RatingDto(rating.stars(), rating.comment(), UserDto.of(guild, rating.supporterId(), null),
+                    rating.createdAt());
+        }
+    }
+
     record TicketDto(String id, String uuid, int number, String categoryId, String category, String channelId, String channelName,
                      String status, UserDto creator, UserDto openedBy, UserDto claimedBy, UserDto closedBy, Instant createdAt,
-                     Instant firstResponseAt, Instant closedAt, String closeReason, String applicationState, List<Answer> answers) {
+                     Instant firstResponseAt, Instant closedAt, String closeReason, String applicationState, List<Answer> answers,
+                     RatingDto rating) {
 
-        static TicketDto of(Guild guild, Ticket ticket) {
+        static TicketDto of(Guild guild, Ticket ticket, Rating rating) {
             return new TicketDto(String.valueOf(ticket.id()), ticket.uuid(), ticket.number(), idOf(ticket.categoryId()), ticket.categoryName(),
                     ticket.isOpen() ? idOf(ticket.channelId()) : null, ticket.channelName(), ticket.status().name(),
                     UserDto.of(guild, ticket.creatorId(), ticket.creatorName()),
                     ticket.openedBy() == ticket.creatorId() ? null : UserDto.of(guild, ticket.openedBy(), null),
                     UserDto.of(guild, ticket.claimedBy(), null), UserDto.of(guild, ticket.closedBy(), null), ticket.createdAt(),
                     ticket.firstResponseAt(), ticket.closedAt(), ticket.closeReason(),
-                    ticket.applicationState() == null ? null : ticket.applicationState().name(), ticket.answers());
+                    ticket.applicationState() == null ? null : ticket.applicationState().name(), ticket.answers(),
+                    RatingDto.of(guild, rating));
         }
     }
 
@@ -211,13 +226,14 @@ final class TicketController implements ApiController {
     record DayDto(LocalDate day, int opened, int closed) {
     }
 
-    record StatsDto(int open, int closed, int openedLast7Days, int openedLast30Days, Double averageFirstResponseMinutes,
-                    Double averageResolutionMinutes, Double ratingAverage, int ratings, List<CategoryStatsDto> categories,
-                    List<SupporterDto> supporters, List<DayDto> days) {
+    record StatsDto(String period, int open, int closed, int openedLast7Days, int openedLast30Days, Double averageFirstResponseMinutes,
+                    Double averageResolutionMinutes, Double ratingAverage, int ratings, Double generalRatingAverage, int generalRatings,
+                    List<CategoryStatsDto> categories, List<SupporterDto> supporters, List<DayDto> days) {
 
-        static StatsDto of(Guild guild, Stats stats) {
-            return new StatsDto(stats.open(), stats.closed(), stats.openedLast7Days(), stats.openedLast30Days(),
+        static StatsDto of(Guild guild, String period, Stats stats) {
+            return new StatsDto(period, stats.open(), stats.closed(), stats.openedLast7Days(), stats.openedLast30Days(),
                     stats.averageFirstResponseMinutes(), stats.averageResolutionMinutes(), stats.ratingAverage(), stats.ratings(),
+                    stats.generalRatings() == 0 ? null : stats.generalRatingAverage(), stats.generalRatings(),
                     stats.categories().stream().map(category -> new CategoryStatsDto(idOf(category.categoryId()), category.name(),
                             category.total(), category.open())).toList(),
                     stats.supporters().stream().limit(50).map(supporter -> new SupporterDto(UserDto.of(guild, supporter.userId(), null),
@@ -268,6 +284,7 @@ final class TicketController implements ApiController {
         post("/guilds/{guildId}/tickets/blacklist", this::addBlacklist);
         delete("/guilds/{guildId}/tickets/blacklist/{type}/{targetId}", this::removeBlacklist);
         post("/guilds/{guildId}/tickets/{id}/close", this::close);
+        delete("/guilds/{guildId}/tickets/{id}", this::deleteTicket);
     }
 
     private void list(Context ctx) {
@@ -286,13 +303,23 @@ final class TicketController implements ApiController {
                 userId == null || userId.isBlank() ? null : GuildGuard.snowflake(userId, "userId"),
                 categoryId == null || categoryId.isBlank() ? null : parseId(categoryId),
                 PAGE_SIZE, page * PAGE_SIZE));
-        ctx.json(new PageDto(result.tickets().stream().map(ticket -> TicketDto.of(request.guild(), ticket)).toList(), result.total(), page,
-                PAGE_SIZE));
+        Map<Long, Rating> ratings = repository.ratings(result.tickets().stream().map(Ticket::id).toList());
+        ctx.json(new PageDto(result.tickets().stream().map(ticket -> TicketDto.of(request.guild(), ticket, ratings.get(ticket.id()))).toList(),
+                result.total(), page, PAGE_SIZE));
     }
 
     private void stats(Context ctx) {
         GuildRequest request = guard.require(ctx);
-        ctx.json(StatsDto.of(request.guild(), repository.stats(request.guild().getIdLong())));
+        String period = ctx.queryParam("period") == null ? "all" : ctx.queryParam("period");
+        Instant since = switch (period) {
+            case "7" -> Instant.now().minus(Duration.ofDays(7));
+            case "30" -> Instant.now().minus(Duration.ofDays(30));
+            case "90" -> Instant.now().minus(Duration.ofDays(90));
+            case "365" -> Instant.now().minus(Duration.ofDays(365));
+            case "all" -> null;
+            default -> throw ApiException.badRequest("period ist ungültig.");
+        };
+        ctx.json(StatsDto.of(request.guild(), period, repository.stats(request.guild().getIdLong(), since)));
     }
 
     private void getSettings(Context ctx) {
@@ -401,6 +428,12 @@ final class TicketController implements ApiController {
         CloseRequest body = ApiController.readBody(ctx, CloseRequest.class);
         Ticket ticket = tickets.requireOpen(request.guild(), ApiController.longParam(ctx, "id"));
         tickets.close(request.guild(), ticket, request.userId(), body.reason());
+        ctx.status(204);
+    }
+
+    private void deleteTicket(Context ctx) {
+        GuildRequest request = guard.require(ctx);
+        tickets.deleteClosedTicket(request.guild(), request.userId(), Source.DASHBOARD, ApiController.longParam(ctx, "id"));
         ctx.status(204);
     }
 

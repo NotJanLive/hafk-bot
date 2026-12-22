@@ -63,7 +63,8 @@ public final class TicketConfig {
 
     public record Settings(long guildId, Long logChannelId, int closeDelaySeconds, int closeRequestHours, boolean creatorCanClose,
                            boolean claimLock, boolean transferToAnyone, boolean notesEnabled, boolean ratingsEnabled, boolean dmOnClose,
-                           boolean creatorTranscript, Integer retentionDays, Set<Target> staff, Set<Target> transcriptViewers) {
+                           boolean creatorTranscript, Integer retentionDays, Integer inactivityHours, Integer inactivityCloseHours,
+                           String inactivityMessage, Set<Target> staff, Set<Target> transcriptViewers) {
 
         public Settings {
             staff = Set.copyOf(staff);
@@ -71,7 +72,7 @@ public final class TicketConfig {
         }
 
         static Settings defaults(long guildId) {
-            return new Settings(guildId, null, 5, 24, true, false, false, true, true, true, false, null, Set.of(), Set.of());
+            return new Settings(guildId, null, 5, 24, true, false, false, true, true, true, false, null, null, null, null, Set.of(), Set.of());
         }
 
         Set<Long> staffRoleIds() {

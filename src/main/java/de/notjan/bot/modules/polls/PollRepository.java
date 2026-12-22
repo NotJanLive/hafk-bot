@@ -32,6 +32,9 @@ public final class PollRepository {
                    List<OptionDraft> options, Set<Long> allowedRoleIds) {
     }
 
+    record OpenPoll(long id, String question, Instant endsAt, long createdBy) {
+    }
+
     record Tally(Map<Long, Integer> votes, int voters, Map<Long, List<Long>> votersByOption) {
 
         int votes(long optionId) {
@@ -121,6 +124,16 @@ public final class PollRepository {
                 .stream()
                 .flatMap(id -> load(handle, id).stream())
                 .toList());
+    }
+
+    List<OpenPoll> listOpen(long guildId) {
+        return jdbi.withHandle(handle -> handle.createQuery("""
+                        SELECT id, question, ends_at, created_by FROM polls
+                        WHERE guild_id = :guildId AND closed_at IS NULL ORDER BY id DESC""")
+                .bind("guildId", guildId)
+                .map((rs, ctx) -> new OpenPoll(rs.getLong("id"), rs.getString("question"), instant(rs.getTimestamp("ends_at")),
+                        rs.getLong("created_by")))
+                .list());
     }
 
     List<Long> dueIds(Instant now) {

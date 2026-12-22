@@ -42,6 +42,7 @@ public final class TicketConfigService {
     static final int MAX_PANELS = 25;
     static final int MAX_ACCESS_TARGETS = 50;
     static final int MAX_ROLES = 25;
+    static final int MAX_OPEN = 9999;
 
     record PanelDraft(String name, long channelId, PanelStyle style, String placeholder, MessagePayload payload, List<Long> categoryIds) {
     }
@@ -74,6 +75,19 @@ public final class TicketConfigService {
         if (draft.retentionDays() != null && (draft.retentionDays() < 1 || draft.retentionDays() > 3650)) {
             errors.add("Transkripte können zwischen 1 und 3650 Tagen aufbewahrt werden.");
         }
+        if (draft.inactivityHours() != null && (draft.inactivityHours() < 1 || draft.inactivityHours() > 24 * 30)) {
+            errors.add("Die Inaktivitätszeit muss zwischen 1 und " + 24 * 30 + " Stunden liegen.");
+        }
+        if (draft.inactivityCloseHours() != null && (draft.inactivityCloseHours() < 1
+                || draft.inactivityCloseHours() > TicketService.MAX_CLOSE_REQUEST_HOURS)) {
+            errors.add("Das automatische Schließen nach Inaktivität muss zwischen 1 und " + TicketService.MAX_CLOSE_REQUEST_HOURS
+                    + " Stunden liegen.");
+        }
+        String inactivityMessage = draft.inactivityMessage() == null || draft.inactivityMessage().isBlank()
+                ? null : draft.inactivityMessage().strip();
+        if (inactivityMessage != null && inactivityMessage.length() > 1000) {
+            errors.add("Die Inaktivitätsnachricht darf höchstens 1000 Zeichen lang sein.");
+        }
         validateTargets(guild, draft.staff(), "Support-Team", errors);
         validateTargets(guild, draft.transcriptViewers(), "Transkript-Zugriff", errors);
         if (!errors.isEmpty()) {
@@ -81,7 +95,9 @@ public final class TicketConfigService {
         }
         repository.saveSettings(new Settings(guild.getIdLong(), draft.logChannelId(), draft.closeDelaySeconds(), draft.closeRequestHours(),
                 draft.creatorCanClose(), draft.claimLock(), draft.transferToAnyone(), draft.notesEnabled(), draft.ratingsEnabled(),
-                draft.dmOnClose(), draft.creatorTranscript(), draft.retentionDays(), draft.staff(), draft.transcriptViewers()));
+                draft.dmOnClose(), draft.creatorTranscript(), draft.retentionDays(), draft.inactivityHours(),
+                draft.inactivityHours() == null ? null : draft.inactivityCloseHours(), inactivityMessage, draft.staff(),
+                draft.transcriptViewers()));
         audit.record(guild, userId, Source.DASHBOARD, "tickets.settings", "Ticket-Einstellungen geändert", Map.of());
         syncLogChannel(guild);
         return repository.settings(guild.getIdLong());
@@ -320,8 +336,8 @@ public final class TicketConfigService {
         if (formTitle != null && formTitle.length() > 40) {
             errors.add("Der Formulartitel darf höchstens 40 Zeichen haben.");
         }
-        if (draft.maxOpen() < 0 || draft.maxOpen() > 10) {
-            errors.add("Offene Tickets pro Person: 0 (unbegrenzt) bis 10.");
+        if (draft.maxOpen() < 0 || draft.maxOpen() > MAX_OPEN) {
+            errors.add("Offene Tickets pro Person: 0 (unbegrenzt) bis " + MAX_OPEN + ".");
         }
         if (draft.cooldownMinutes() < 0 || draft.cooldownMinutes() > 60 * 24 * 7) {
             errors.add("Die Wartezeit zwischen Tickets darf höchstens 7 Tage betragen.");

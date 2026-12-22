@@ -9,6 +9,8 @@ import de.notjan.bot.message.PayloadValidator;
 import de.notjan.bot.reset.ResettableData;
 import de.notjan.bot.util.UserFacingException;
 import net.dv8tion.jda.api.entities.Guild;
+import net.dv8tion.jda.api.entities.channel.attribute.IPostContainer;
+import net.dv8tion.jda.api.entities.channel.middleman.GuildChannel;
 
 import java.util.List;
 import java.util.Map;
@@ -46,9 +48,24 @@ public final class EmbedService {
     }
 
     public BotMessage send(Guild guild, long userId, Source source, long channelId, String label, MessagePayload payload) {
+        return send(guild, userId, source, channelId, null, null, label, payload);
+    }
+
+    public BotMessage send(Guild guild, long userId, Source source, long channelId, Long threadId, String postTitle, String label,
+                           MessagePayload payload) {
         String name = label(label, payload);
-        BotMessage sent = messages.send(guild, channelId, MODULE, name, payload, List.of(), userId).record();
-        audit.record(guild, userId, source, "embeds.send", "Embed „" + name + "“ in <#" + channelId + "> gesendet",
+        GuildChannel channel = guild.getGuildChannelById(channelId);
+        BotMessage sent;
+        if (channel instanceof IPostContainer && threadId == null) {
+            String title = postTitle == null ? "" : postTitle.strip();
+            if (title.isEmpty() || title.length() > 100) {
+                throw new UserFacingException("Für einen neuen Forum-Beitrag brauchst du einen Titel mit 1 bis 100 Zeichen.");
+            }
+            sent = messages.sendForumPost(guild, channelId, title, MODULE, name, payload, userId).record();
+        } else {
+            sent = messages.send(guild, threadId == null ? channelId : threadId, MODULE, name, payload, List.of(), userId).record();
+        }
+        audit.record(guild, userId, source, "embeds.send", "Embed „" + name + "“ in <#" + sent.channelId() + "> gesendet",
                 Map.of("messageId", String.valueOf(sent.messageId())));
         return sent;
     }
@@ -62,27 +79,28 @@ public final class EmbedService {
         return updated;
     }
 
-    public void deleteSent(Guild guild, long userId, long id, boolean inDiscord) {
+    public void deleteSent(Guild guild, long userId, Source source, long id, boolean inDiscord) {
         BotMessage existing = requireSent(guild.getIdLong(), id);
         messages.delete(guild, existing, inDiscord);
-        audit.record(guild, userId, Source.DASHBOARD, "embeds.delete",
+        audit.record(guild, userId, source, "embeds.delete",
                 (inDiscord ? "Embed „" + existing.label() + "“ gelöscht" : "Embed „" + existing.label() + "“ aus der Liste entfernt"),
                 Map.of("messageId", String.valueOf(existing.messageId())));
     }
 
-    public List<EmbedTemplate> templates(long guildId) {
-        return templates.list(guildId);
+    public List<EmbedTemplate> templates(long guildId, long userId) {
+        return templates.list(guildId, userId);
     }
 
-    public EmbedTemplate requireTemplate(long guildId, long id) {
-        return templates.find(guildId, id).orElseThrow(() -> UserFacingException.notFound("Diese Vorlage existiert nicht."));
+    public EmbedTemplate requireTemplate(long guildId, long id, long userId) {
+        return templates.find(guildId, id).filter(template -> template.visibleTo(userId))
+                .orElseThrow(() -> UserFacingException.notFound("Diese Vorlage existiert nicht."));
     }
 
-    public Optional<EmbedTemplate> findTemplateByName(long guildId, String name) {
-        return templates.findByName(guildId, name);
+    public Optional<EmbedTemplate> findTemplateByName(long guildId, String name, long userId) {
+        return templates.findByName(guildId, name).filter(template -> template.visibleTo(userId));
     }
 
-    public EmbedTemplate createTemplate(Guild guild, long userId, String name, MessagePayload payload) {
+    public EmbedTemplate createTemplate(Guild guild, long userId, Source source, String name, MessagePayload payload, boolean shared) {
         String cleanName = templateName(name);
         PayloadValidator.require(payload);
         long guildId = guild.getIdLong();
@@ -92,14 +110,19 @@ public final class EmbedService {
         if (templates.findByName(guildId, cleanName).isPresent()) {
             throw new UserFacingException("Es gibt bereits eine Vorlage mit dem Namen „" + cleanName + "“.");
         }
-        long id = templates.insert(guildId, cleanName, payload, userId);
-        audit.record(guild, userId, Source.DASHBOARD, "embeds.template.create", "Embed-Vorlage „" + cleanName + "“ erstellt", Map.of());
-        return requireTemplate(guildId, id);
+        long id = templates.insert(guildId, cleanName, payload, shared, userId);
+        audit.record(guild, userId, source, "embeds.template.create", (shared ? "Embed-Vorlage „" : "Private Embed-Vorlage „")
+                + cleanName + "“ erstellt", Map.of());
+        return requireTemplate(guildId, id, userId);
     }
 
-    public EmbedTemplate updateTemplate(Guild guild, long userId, long id, String name, MessagePayload payload) {
+    public EmbedTemplate updateTemplate(Guild guild, long userId, long id, String name, MessagePayload payload, Boolean shared) {
         long guildId = guild.getIdLong();
-        EmbedTemplate existing = requireTemplate(guildId, id);
+        EmbedTemplate existing = requireTemplate(guildId, id, userId);
+        boolean nextShared = shared == null ? existing.shared() : shared;
+        if (nextShared != existing.shared() && existing.createdBy() != userId) {
+            throw new UserFacingException("Nur die Person, die die Vorlage erstellt hat, kann sie privat oder global machen.");
+        }
         String cleanName = templateName(name);
         PayloadValidator.require(payload);
         templates.findByName(guildId, cleanName)
@@ -107,13 +130,13 @@ public final class EmbedService {
                 .ifPresent(other -> {
                     throw new UserFacingException("Es gibt bereits eine Vorlage mit dem Namen „" + cleanName + "“.");
                 });
-        templates.update(id, cleanName, payload);
+        templates.update(id, cleanName, payload, nextShared);
         audit.record(guild, userId, Source.DASHBOARD, "embeds.template.update", "Embed-Vorlage „" + existing.name() + "“ bearbeitet", Map.of());
-        return requireTemplate(guildId, id);
+        return requireTemplate(guildId, id, userId);
     }
 
     public void deleteTemplate(Guild guild, long userId, long id) {
-        EmbedTemplate existing = requireTemplate(guild.getIdLong(), id);
+        EmbedTemplate existing = requireTemplate(guild.getIdLong(), id, userId);
         templates.delete(id);
         audit.record(guild, userId, Source.DASHBOARD, "embeds.template.delete", "Embed-Vorlage „" + existing.name() + "“ gelöscht", Map.of());
     }

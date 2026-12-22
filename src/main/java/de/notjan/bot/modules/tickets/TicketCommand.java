@@ -1,15 +1,22 @@
 package de.notjan.bot.modules.tickets;
 
+import de.notjan.bot.access.AccessService;
+import de.notjan.bot.access.ModuleAccess.Level;
 import de.notjan.bot.audit.AuditEntry.Source;
 import de.notjan.bot.core.command.SlashCommand;
+import de.notjan.bot.core.component.ComponentId;
 import de.notjan.bot.modules.tickets.TicketConfig.BlacklistEntry;
 import de.notjan.bot.modules.tickets.TicketConfig.Category;
 import de.notjan.bot.modules.tickets.TicketConfig.Target;
 import de.notjan.bot.modules.tickets.TicketConfig.TargetType;
+import de.notjan.bot.modules.tickets.TicketRepository.Stats;
+import de.notjan.bot.util.Brand;
 import de.notjan.bot.util.Replies;
 import de.notjan.bot.util.UserFacingException;
+import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.entities.IMentionable;
 import net.dv8tion.jda.api.entities.Member;
+import net.dv8tion.jda.api.entities.MessageEmbed;
 import net.dv8tion.jda.api.entities.Role;
 import net.dv8tion.jda.api.entities.User;
 import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
@@ -27,6 +34,8 @@ import net.dv8tion.jda.api.interactions.commands.build.SubcommandGroupData;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
@@ -35,10 +44,16 @@ final class TicketCommand implements SlashCommand {
 
     private static final Logger LOG = LoggerFactory.getLogger(TicketCommand.class);
 
-    private final TicketService service;
+    private static final int LIST_LIMIT = 20;
 
-    TicketCommand(TicketService service) {
+    private final TicketService service;
+    private final TicketRepository repository;
+    private final AccessService access;
+
+    TicketCommand(TicketService service, TicketRepository repository, AccessService access) {
         this.service = service;
+        this.repository = repository;
+        this.access = access;
     }
 
     @Override
@@ -68,7 +83,17 @@ final class TicketCommand implements SlashCommand {
                         new SubcommandData("notes", "Öffnet die privaten Team-Notizen zu diesem Ticket"),
                         new SubcommandData("open", "Öffnet ein Ticket für ein Mitglied")
                                 .addOption(OptionType.USER, "member", "Für wen das Ticket ist", true)
-                                .addOption(OptionType.STRING, "category", "Kategorie", true, true))
+                                .addOption(OptionType.STRING, "category", "Kategorie", true, true),
+                        new SubcommandData("list", "Zeigt alle offenen Tickets"),
+                        new SubcommandData("stats", "Zeigt Zahlen und Bewertungen")
+                                .addOptions(new OptionData(OptionType.INTEGER, "period", "Zeitraum für Team und Bewertungen (Standard: gesamt)")
+                                        .addChoice("7 Tage", 7)
+                                        .addChoice("30 Tage", 30)
+                                        .addChoice("90 Tage", 90)
+                                        .addChoice("1 Jahr", 365)),
+                        new SubcommandData("delete", "Löscht ein geschlossenes Ticket samt Transkript nach einer Rückfrage")
+                                .addOptions(new OptionData(OptionType.INTEGER, "number", "Ticketnummer", true)
+                                        .setRequiredRange(1, Integer.MAX_VALUE)))
                 .addSubcommandGroups(new SubcommandGroupData("blacklist", "Sperren für das Ticketsystem verwalten").addSubcommands(
                         new SubcommandData("add", "Sperrt eine Person oder Rolle für Tickets")
                                 .addOption(OptionType.MENTIONABLE, "target", "Person oder Rolle", true)
@@ -152,8 +177,73 @@ final class TicketCommand implements SlashCommand {
                 Ticket ticket = service.open(event.getGuild(), target, member, category, List.of(), List.of());
                 Replies.success(event, "🎫 Ticket für " + target.getAsMention() + " erstellt: <#" + ticket.channelId() + ">");
             }
+            case "list" -> {
+                access.require(event.getGuild(), member.getIdLong(), TicketService.MODULE, Level.VIEW);
+                Replies.success(event, openTickets(repository.openTickets(event.getGuild().getIdLong())));
+            }
+            case "stats" -> {
+                access.require(event.getGuild(), member.getIdLong(), TicketService.MODULE, Level.VIEW);
+                int days = event.getOption("period", 0, OptionMapping::getAsInt);
+                Stats stats = repository.stats(event.getGuild().getIdLong(), days == 0 ? null : Instant.now().minus(Duration.ofDays(days)));
+                Replies.embed(event, statistics(stats, days));
+            }
+            case "delete" -> {
+                access.require(event.getGuild(), member.getIdLong(), TicketService.MODULE, Level.EDIT);
+                int number = event.getOption("number").getAsInt();
+                Ticket ticket = repository.findByNumber(event.getGuild().getIdLong(), number)
+                        .orElseThrow(() -> new UserFacingException("Ticket #" + number + " gibt es nicht."));
+                if (ticket.isOpen()) {
+                    throw new UserFacingException("Ticket #" + number + " ist noch offen. Schließe es zuerst.");
+                }
+                Replies.confirm(event, "**Ticket #" + number + " wirklich löschen?**\n" + ticket.categoryName() + " von <@" + ticket.creatorId()
+                                + ">\n\nTranskript, Dateien und Bewertung werden endgültig gelöscht.",
+                        ComponentId.of(TicketRenderer.NAMESPACE, "delete", ticket.id()), ComponentId.of(TicketRenderer.NAMESPACE, "keep"));
+            }
             default -> Replies.error(event, "Unbekannter Befehl.");
         }
+    }
+
+    static String openTickets(List<Ticket> tickets) {
+        if (tickets.isEmpty()) {
+            return "Gerade ist kein Ticket offen.";
+        }
+        return "**Offene Tickets (" + tickets.size() + ")**\n" + tickets.stream().limit(LIST_LIMIT)
+                .map(ticket -> "• #" + ticket.number() + " <#" + ticket.channelId() + "> · " + ticket.categoryName() + " · <@" + ticket.creatorId() + "> · "
+                        + (ticket.claimedBy() == null ? "frei" : "bei <@" + ticket.claimedBy() + ">"))
+                .collect(Collectors.joining("\n"))
+                + (tickets.size() > LIST_LIMIT ? "\n\n… und " + (tickets.size() - LIST_LIMIT) + " weitere im Dashboard." : "");
+    }
+
+    static MessageEmbed statistics(Stats stats, int days) {
+        EmbedBuilder embed = new EmbedBuilder().setColor(Brand.PRIMARY).setTitle("📊 Ticket-Statistik");
+        if (stats.open() + stats.closed() == 0) {
+            return embed.setDescription("Noch keine Tickets. Sobald das erste geöffnet wird, stehen hier die Zahlen.").build();
+        }
+        String period = days == 0 ? "gesamt" : days == 365 ? "letztes Jahr" : "letzte " + days + " Tage";
+        String team = stats.supporters().stream().limit(8)
+                .map(entry -> "<@" + entry.userId() + ">\n-# " + entry.claimed() + " übernommen · " + entry.closed() + " geschlossen"
+                        + (entry.ratings() == 0 ? "" : " · " + stars(entry.ratingAverage(), entry.ratings())))
+                .collect(Collectors.joining("\n"));
+        return embed
+                .addField("🟢 Offen", String.valueOf(stats.open()), true)
+                .addField("🔒 Geschlossen", String.valueOf(stats.closed()), true)
+                .addField("🆕 Neu in 30 Tagen", String.valueOf(stats.openedLast30Days()), true)
+                .addField("💬 Erste Antwort", average(stats.averageFirstResponseMinutes()), true)
+                .addField("⏱️ Bearbeitungszeit", average(stats.averageResolutionMinutes()), true)
+                .addBlankField(true)
+                .addField("⭐ Bewertungen (" + period + ")", stars(stats.ratingAverage(), stats.ratings())
+                        + (stats.generalRatings() == 0 ? "" : "\n-# davon ohne Teammitglied: "
+                        + stars(stats.generalRatingAverage(), stats.generalRatings())), false)
+                .addField("👥 Team (" + period + ")", team.isEmpty() ? "Noch keine Aktivität" : team, false)
+                .build();
+    }
+
+    private static String average(Double minutes) {
+        return minutes == null ? "–" : "Ø " + TicketRenderer.duration(Duration.ofSeconds(Math.round(minutes * 60)));
+    }
+
+    private static String stars(Double average, int count) {
+        return average == null || count == 0 ? "Noch keine" : String.format(Locale.GERMANY, "%.1f von 5 (%d)", average, count);
     }
 
     @Override
@@ -196,7 +286,8 @@ final class TicketCommand implements SlashCommand {
                         : "**Gesperrt (" + entries.size() + ")**\n" + entries.stream().limit(30).map(entry ->
                                 "• " + mention(new Target(entry.type(), entry.targetId()))
                                         + (entry.expiresAt() == null ? " · dauerhaft" : " · bis <t:" + entry.expiresAt().getEpochSecond() + ":d>")
-                                        + (entry.reason() == null ? "" : " · " + entry.reason()))
+                                        + (entry.reason() == null ? "" : " · " + entry.reason())
+                                        + " · von <@" + entry.createdBy() + ">")
                         .collect(Collectors.joining("\n")));
             }
             default -> Replies.error(event, "Unbekannter Befehl.");

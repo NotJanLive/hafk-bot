@@ -85,7 +85,7 @@ public final class ReactionRoleService {
         return reactionMessages.contains(messageId);
     }
 
-    public ReactionRolePanel create(Guild guild, long userId, Draft draft) {
+    public ReactionRolePanel create(Guild guild, long userId, Source source, Draft draft) {
         validate(guild, draft);
         String label = label(draft);
         Sent sent = messages.send(guild, draft.channelId(), MODULE, label, draft.payload(), components(draft), userId);
@@ -95,12 +95,12 @@ public final class ReactionRoleService {
             draft.options().forEach(option -> sent.message().addReaction(Emoji.fromFormatted(option.emoji()))
                     .queue(null, error -> LOG.warn("Could not add reaction {} to panel {}", option.emoji(), id, error)));
         }
-        audit.record(guild, userId, Source.DASHBOARD, "reaction-roles.create",
+        audit.record(guild, userId, source, "reaction-roles.create",
                 "Reaction-Role-Panel „" + label + "“ in <#" + draft.channelId() + "> erstellt", Map.of("panelId", String.valueOf(id)));
         return require(guild.getIdLong(), id);
     }
 
-    public ReactionRolePanel update(Guild guild, long userId, long id, Draft draft) {
+    public ReactionRolePanel update(Guild guild, long userId, Source source, long id, Draft draft) {
         ReactionRolePanel panel = require(guild.getIdLong(), id);
         validate(guild, draft);
         String label = label(draft);
@@ -116,19 +116,19 @@ public final class ReactionRoleService {
         } else {
             reactionMessages.remove(messageId);
         }
-        audit.record(guild, userId, Source.DASHBOARD, "reaction-roles.update",
+        audit.record(guild, userId, source, "reaction-roles.update",
                 "Reaction-Role-Panel „" + label + "“ bearbeitet", Map.of("panelId", String.valueOf(id)));
         return require(guild.getIdLong(), id);
     }
 
-    public void delete(Guild guild, long userId, long id, boolean deleteMessage) {
+    public void delete(Guild guild, long userId, Source source, long id, boolean deleteMessage) {
         ReactionRolePanel panel = require(guild.getIdLong(), id);
         if (!deleteMessage) {
             detach(guild, panel.message());
         }
         messages.delete(guild, panel.message(), deleteMessage);
         reactionMessages.remove(panel.message().messageId());
-        audit.record(guild, userId, Source.DASHBOARD, "reaction-roles.delete",
+        audit.record(guild, userId, source, "reaction-roles.delete",
                 "Reaction-Role-Panel „" + panel.message().label() + "“ gelöscht", Map.of("panelId", String.valueOf(id)));
     }
 
