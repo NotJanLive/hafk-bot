@@ -485,3 +485,67 @@ CREATE TABLE welcome_roles
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4
   COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE temp_voice_hubs
+(
+    id           BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    guild_id     BIGINT       NOT NULL,
+    channel_id   BIGINT       NOT NULL,
+    category_id  BIGINT       NULL,
+    name_pattern VARCHAR(100) NOT NULL,
+    user_limit   INT          NOT NULL DEFAULT 0,
+    privacy      VARCHAR(8)   NOT NULL,
+    bitrate      INT          NULL,
+    remember     BOOLEAN      NOT NULL DEFAULT TRUE,
+    panel        BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at   TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at   TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_temp_voice_hubs_channel (channel_id),
+    INDEX idx_temp_voice_hubs_guild (guild_id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE temp_voice_channels
+(
+    channel_id       BIGINT       NOT NULL PRIMARY KEY,
+    guild_id         BIGINT       NOT NULL,
+    hub_id           BIGINT       NULL,
+    owner_id         BIGINT       NOT NULL,
+    number           INT          NOT NULL,
+    privacy          VARCHAR(8)   NOT NULL,
+    trusted          LONGTEXT     NOT NULL CHECK (JSON_VALID(trusted)),
+    blocked          LONGTEXT     NOT NULL CHECK (JSON_VALID(blocked)),
+    panel_message_id BIGINT       NULL,
+    created_at       TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    INDEX idx_temp_voice_channels_guild (guild_id, owner_id),
+    CONSTRAINT fk_temp_voice_channels_hub FOREIGN KEY (hub_id) REFERENCES temp_voice_hubs (id) ON DELETE SET NULL
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE temp_voice_profiles
+(
+    guild_id   BIGINT       NOT NULL,
+    user_id    BIGINT       NOT NULL,
+    name       VARCHAR(100) NULL,
+    user_limit INT          NULL,
+    privacy    VARCHAR(8)   NULL,
+    trusted    LONGTEXT     NOT NULL CHECK (JSON_VALID(trusted)),
+    blocked    LONGTEXT     NOT NULL CHECK (JSON_VALID(blocked)),
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (guild_id, user_id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci;
+
+CREATE TABLE temp_voice_mutes
+(
+    guild_id   BIGINT       NOT NULL,
+    user_id    BIGINT       NOT NULL,
+    channel_id BIGINT       NOT NULL,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (guild_id, user_id)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4
+  COLLATE = utf8mb4_unicode_ci;

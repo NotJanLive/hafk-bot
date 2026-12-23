@@ -64,11 +64,12 @@ Eingeladen wird über den Button „Bot hinzufügen“ in der Serverauswahl des 
 (Scopes `bot applications.commands`, **ohne Administrator**):
 
 ```
-https://discord.com/oauth2/authorize?client_id=<CLIENT_ID>&scope=bot+applications.commands&permissions=268823632
+https://discord.com/oauth2/authorize?client_id=<CLIENT_ID>&scope=bot+applications.commands&permissions=361103748688
 ```
 
-`268823632` = View Channels, Send Messages, Embed Links, Attach Files, Read Message History, Add Reactions,
-Use External Emojis, Manage Roles, Manage Channels, Manage Messages.
+`361103748688` = View Channels, Send Messages, Embed Links, Attach Files, Read Message History, Add Reactions,
+Use External Emojis, Manage Roles, Manage Channels, Manage Messages, Manage Threads, Create Private Threads,
+Send Messages in Threads, Connect, Speak, Video, Use Voice Activity, Move Members, Mute Members.
 
 ## API
 

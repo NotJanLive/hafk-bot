@@ -1,8 +1,5 @@
 package de.notjan.bot.modules.tickets;
 
-import de.notjan.bot.access.AccessService;
-import de.notjan.bot.access.ModuleAccess.Level;
-import de.notjan.bot.audit.AuditEntry.Source;
 import de.notjan.bot.core.component.ComponentHandler;
 import de.notjan.bot.core.component.ComponentId;
 import de.notjan.bot.modules.tickets.TicketConfig.Category;
@@ -40,12 +37,10 @@ final class TicketComponentHandler implements ComponentHandler {
 
     private final TicketService service;
     private final TicketForms forms;
-    private final AccessService access;
 
-    TicketComponentHandler(TicketService service, TicketForms forms, AccessService access) {
+    TicketComponentHandler(TicketService service, TicketForms forms) {
         this.service = service;
         this.forms = forms;
-        this.access = access;
     }
 
     @Override
@@ -71,17 +66,6 @@ final class TicketComponentHandler implements ComponentHandler {
     @Override
     public void onButton(ButtonInteractionEvent event, ComponentId id) {
         switch (id.action()) {
-            case "keep" -> {
-                event.deferEdit().queue();
-                Replies.resolve(event, "Nichts gelöscht.");
-            }
-            case "delete" -> {
-                event.deferEdit().queue();
-                long userId = event.getUser().getIdLong();
-                access.require(event.getGuild(), userId, TicketService.MODULE, Level.EDIT);
-                service.deleteClosedTicket(event.getGuild(), userId, Source.DISCORD, id.longArg(0));
-                Replies.resolve(event, "Das Ticket wurde samt Transkript gelöscht.");
-            }
             case "open" -> startOpen(event, event.getMember(), service.requireCategory(event.getGuild(), id.longArg(0)));
             case "confirm" -> {
                 Category category = service.requireCategory(event.getGuild(), id.longArg(0));

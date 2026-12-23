@@ -181,8 +181,9 @@ public final class GuildController implements ApiController {
             throw ApiException.validation(List.of("Der Name muss 1 bis 100 Zeichen haben."));
         }
         boolean category = "category".equals(body.type());
-        if (!category && !"text".equals(body.type())) {
-            throw ApiException.badRequest("type muss text oder category sein.");
+        boolean voice = "voice".equals(body.type());
+        if (!category && !voice && !"text".equals(body.type())) {
+            throw ApiException.badRequest("type muss text, voice oder category sein.");
         }
         if (!guild.getSelfMember().hasPermission(Permission.MANAGE_CHANNEL)) {
             throw ApiException.validation(List.of("Dem Bot fehlt das Recht „Kanäle verwalten“."));
@@ -201,7 +202,7 @@ public final class GuildController implements ApiController {
         }
         GuildChannel created;
         try {
-            created = (category ? guild.createCategory(name) : guild.createTextChannel(name, parent))
+            created = (category ? guild.createCategory(name) : voice ? guild.createVoiceChannel(name, parent) : guild.createTextChannel(name, parent))
                     .reason("Im Dashboard erstellt")
                     .complete();
             ChannelAccess.apply((IPermissionContainer) created, visibility, roles);

@@ -106,13 +106,6 @@ final class PollComponentHandler implements ComponentHandler {
             }
             case "x" -> {
                 service.requireManager(member, poll);
-                send(event, "Willst du die Umfrage **" + poll.question() + "** wirklich abbrechen?\n\n"
-                                + "Danach kann niemand mehr abstimmen und es wird kein Ergebnis veröffentlicht.",
-                        List.of(ActionRow.of(Button.danger(ComponentId.of(PollService.NAMESPACE, "xc", poll.id()).toString(), "Ja, abbrechen")
-                                .withEmoji(Emoji.fromUnicode("✖️")))));
-            }
-            case "xc" -> {
-                service.requireManager(member, poll);
                 service.close(event.getGuild(), member.getIdLong(), Source.DISCORD, poll.id(), true);
                 Replies.success(event, "✖️ Die Umfrage wurde abgebrochen.");
             }

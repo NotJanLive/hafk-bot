@@ -1,8 +1,5 @@
 package de.notjan.bot.modules.reactionroles;
 
-import de.notjan.bot.access.AccessService;
-import de.notjan.bot.access.ModuleAccess.Level;
-import de.notjan.bot.audit.AuditEntry.Source;
 import de.notjan.bot.core.component.ComponentHandler;
 import de.notjan.bot.core.component.ComponentId;
 import de.notjan.bot.util.Replies;
@@ -16,11 +13,9 @@ import java.util.stream.Collectors;
 final class ReactionRoleComponentHandler implements ComponentHandler {
 
     private final ReactionRoleService service;
-    private final AccessService access;
 
-    ReactionRoleComponentHandler(ReactionRoleService service, AccessService access) {
+    ReactionRoleComponentHandler(ReactionRoleService service) {
         this.service = service;
-        this.access = access;
     }
 
     @Override
@@ -30,19 +25,6 @@ final class ReactionRoleComponentHandler implements ComponentHandler {
 
     @Override
     public void onButton(ButtonInteractionEvent event, ComponentId id) {
-        if ("keep".equals(id.action())) {
-            event.deferEdit().queue();
-            Replies.resolve(event, "Nichts gelöscht.");
-            return;
-        }
-        if ("delete".equals(id.action())) {
-            event.deferEdit().queue();
-            long userId = event.getUser().getIdLong();
-            access.require(event.getGuild(), userId, ReactionRoleService.MODULE, Level.EDIT);
-            service.delete(event.getGuild(), userId, Source.DISCORD, id.longArg(0), true);
-            Replies.resolve(event, "Das Panel wurde gelöscht.");
-            return;
-        }
         var panel = service.findByDiscordMessage(event.getMessageIdLong())
                 .orElseThrow(() -> new UserFacingException("Dieses Panel ist nicht mehr aktiv."));
         event.deferReply(true).queue();

@@ -4,7 +4,6 @@ import de.notjan.bot.access.AccessService;
 import de.notjan.bot.access.ModuleAccess.Level;
 import de.notjan.bot.audit.AuditEntry.Source;
 import de.notjan.bot.core.command.SlashCommand;
-import de.notjan.bot.core.component.ComponentId;
 import de.notjan.bot.message.MessagePayload;
 import de.notjan.bot.message.MessagePayload.Embed;
 import de.notjan.bot.modules.reactionroles.ReactionRolePanel.Draft;
@@ -83,7 +82,7 @@ final class ReactionRoleCommand implements SlashCommand {
                         new SubcommandData("remove", "Entfernt eine Rolle aus einem Panel").addOptions(
                                 panelOption(),
                                 new OptionData(OptionType.ROLE, "role", "Rolle", true)),
-                        new SubcommandData("delete", "Löscht ein Panel nach einer Rückfrage").addOptions(panelOption()));
+                        new SubcommandData("delete", "Löscht ein Panel").addOptions(panelOption()));
     }
 
     private static OptionData panelOption() {
@@ -131,10 +130,8 @@ final class ReactionRoleCommand implements SlashCommand {
             }
             case "delete" -> {
                 ReactionRolePanel panel = panel(event, guild);
-                Replies.confirm(event, "**Panel „" + panel.message().label() + "“ wirklich löschen?**\n" + panel.message().jumpUrl()
-                                + "\n\nDie Nachricht wird auch in Discord gelöscht. Bereits vergebene Rollen bleiben erhalten.",
-                        ComponentId.of(ReactionRoleService.NAMESPACE, "delete", panel.id()),
-                        ComponentId.of(ReactionRoleService.NAMESPACE, "keep"));
+                service.delete(guild, userId, Source.DISCORD, panel.id(), true);
+                Replies.success(event, "Panel „" + panel.message().label() + "“ gelöscht. Bereits vergebene Rollen bleiben erhalten.");
             }
             default -> Replies.error(event, "Unbekannter Befehl.");
         }

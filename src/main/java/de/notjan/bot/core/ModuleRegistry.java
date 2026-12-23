@@ -4,6 +4,7 @@ import de.notjan.bot.api.ApiContext;
 import de.notjan.bot.api.ApiController;
 import de.notjan.bot.core.command.MessageCommand;
 import de.notjan.bot.core.command.SlashCommand;
+import de.notjan.bot.core.command.UserCommand;
 import de.notjan.bot.core.component.ComponentHandler;
 import de.notjan.bot.reset.ResettableData;
 import net.dv8tion.jda.api.JDA;
@@ -28,6 +29,7 @@ public final class ModuleRegistry {
     private final List<BotModule> modules;
     private final Map<String, SlashCommand> commands = new HashMap<>();
     private final Map<String, MessageCommand> messageCommands = new HashMap<>();
+    private final Map<String, UserCommand> userCommands = new HashMap<>();
     private final Map<String, ComponentHandler> componentHandlers = new HashMap<>();
 
     public ModuleRegistry(List<BotModule> modules) {
@@ -35,6 +37,7 @@ public final class ModuleRegistry {
         for (BotModule module : modules) {
             module.commands().forEach(command -> putUnique(commands, command.name(), command, "command"));
             module.messageCommands().forEach(command -> putUnique(messageCommands, command.name(), command, "message command"));
+            module.userCommands().forEach(command -> putUnique(userCommands, command.name(), command, "user command"));
             module.componentHandlers().forEach(handler -> putUnique(componentHandlers, handler.namespace(), handler, "component namespace"));
         }
     }
@@ -48,7 +51,7 @@ public final class ModuleRegistry {
 
     public List<Object> listeners() {
         List<Object> listeners = new ArrayList<>();
-        listeners.add(new InteractionRouter(commands, messageCommands, componentHandlers));
+        listeners.add(new InteractionRouter(commands, messageCommands, userCommands, componentHandlers));
         modules.forEach(module -> listeners.addAll(module.eventListeners()));
         return listeners;
     }
@@ -64,6 +67,7 @@ public final class ModuleRegistry {
     public void registerCommands(JDA jda, Optional<Long> devGuildId) {
         List<CommandData> data = new ArrayList<>(commands.values().stream().<CommandData>map(SlashCommand::data).toList());
         messageCommands.values().forEach(command -> data.add(command.data()));
+        userCommands.values().forEach(command -> data.add(command.data()));
         if (devGuildId.isPresent()) {
             Guild guild = jda.getGuildById(devGuildId.get());
             if (guild == null) {
