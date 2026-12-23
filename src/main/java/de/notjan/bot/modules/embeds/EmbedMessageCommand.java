@@ -54,7 +54,7 @@ final class EmbedMessageCommand implements MessageCommand {
         switch (action) {
             case EDIT -> event.replyModal(EmbedComponentHandler.editModal(message)).queue();
             case SAVE -> event.replyModal(EmbedComponentHandler.templateModal(message)).queue();
-            case DELETE -> EmbedComponentHandler.askDelete(event, message);
+            case DELETE -> EmbedComponentHandler.delete(event, embeds, message);
         }
     }
 }

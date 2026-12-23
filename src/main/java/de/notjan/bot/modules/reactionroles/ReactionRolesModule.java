@@ -39,7 +39,7 @@ public final class ReactionRolesModule implements BotModule {
 
     @Override
     public List<ComponentHandler> componentHandlers() {
-        return List.of(new ReactionRoleComponentHandler(service, access));
+        return List.of(new ReactionRoleComponentHandler(service));
     }
 
     @Override

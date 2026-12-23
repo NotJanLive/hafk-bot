@@ -4,7 +4,6 @@ import de.notjan.bot.access.AccessService;
 import de.notjan.bot.access.ModuleAccess.Level;
 import de.notjan.bot.audit.AuditEntry.Source;
 import de.notjan.bot.core.command.SlashCommand;
-import de.notjan.bot.core.component.ComponentId;
 import de.notjan.bot.modules.tickets.TicketConfig.BlacklistEntry;
 import de.notjan.bot.modules.tickets.TicketConfig.Category;
 import de.notjan.bot.modules.tickets.TicketConfig.Target;
@@ -91,7 +90,7 @@ final class TicketCommand implements SlashCommand {
                                         .addChoice("30 Tage", 30)
                                         .addChoice("90 Tage", 90)
                                         .addChoice("1 Jahr", 365)),
-                        new SubcommandData("delete", "Löscht ein geschlossenes Ticket samt Transkript nach einer Rückfrage")
+                        new SubcommandData("delete", "Löscht ein geschlossenes Ticket samt Transkript")
                                 .addOptions(new OptionData(OptionType.INTEGER, "number", "Ticketnummer", true)
                                         .setRequiredRange(1, Integer.MAX_VALUE)))
                 .addSubcommandGroups(new SubcommandGroupData("blacklist", "Sperren für das Ticketsystem verwalten").addSubcommands(
@@ -195,9 +194,8 @@ final class TicketCommand implements SlashCommand {
                 if (ticket.isOpen()) {
                     throw new UserFacingException("Ticket #" + number + " ist noch offen. Schließe es zuerst.");
                 }
-                Replies.confirm(event, "**Ticket #" + number + " wirklich löschen?**\n" + ticket.categoryName() + " von <@" + ticket.creatorId()
-                                + ">\n\nTranskript, Dateien und Bewertung werden endgültig gelöscht.",
-                        ComponentId.of(TicketRenderer.NAMESPACE, "delete", ticket.id()), ComponentId.of(TicketRenderer.NAMESPACE, "keep"));
+                service.deleteClosedTicket(event.getGuild(), member.getIdLong(), Source.DISCORD, ticket.id());
+                Replies.success(event, "Ticket #" + number + " wurde samt Transkript gelöscht.");
             }
             default -> Replies.error(event, "Unbekannter Befehl.");
         }

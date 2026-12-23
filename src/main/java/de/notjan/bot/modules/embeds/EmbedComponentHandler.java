@@ -17,7 +17,6 @@ import net.dv8tion.jda.api.components.textinput.TextInput;
 import net.dv8tion.jda.api.components.textinput.TextInputStyle;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent;
-import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.interactions.callbacks.IReplyCallback;
 import net.dv8tion.jda.api.interactions.modals.ModalMapping;
 import net.dv8tion.jda.api.modals.Modal;
@@ -82,28 +81,10 @@ final class EmbedComponentHandler implements ComponentHandler {
                 .build();
     }
 
-    static void askDelete(IReplyCallback event, BotMessage message) {
-        Replies.confirm(event, "**„" + message.label() + "“ wirklich löschen?**\n" + message.jumpUrl()
-                        + "\n\nDie Nachricht wird in Discord und aus der Liste im Dashboard entfernt. Das lässt sich nicht rückgängig machen.",
-                ComponentId.of(NAMESPACE, "delete", message.id()), ComponentId.of(NAMESPACE, "keep"));
-    }
-
-    @Override
-    public void onButton(ButtonInteractionEvent event, ComponentId id) {
-        Guild guild = event.getGuild();
-        long userId = event.getUser().getIdLong();
-        EmbedCommand.requireAccess(access, guild, userId);
-        event.deferEdit().queue();
-        String result = switch (id.action()) {
-            case "delete" -> {
-                BotMessage message = embeds.requireSent(guild.getIdLong(), id.longArg(0));
-                embeds.deleteSent(guild, userId, Source.DISCORD, message.id(), true);
-                yield "Embed „" + message.label() + "“ gelöscht.";
-            }
-            case "keep" -> "Nichts gelöscht.";
-            default -> throw new UserFacingException("Unbekannte Aktion.");
-        };
-        Replies.resolve(event, result);
+    static void delete(IReplyCallback event, EmbedService embeds, BotMessage message) {
+        event.deferReply(true).queue();
+        embeds.deleteSent(event.getGuild(), event.getUser().getIdLong(), Source.DISCORD, message.id(), true);
+        Replies.success(event, "Embed „" + message.label() + "“ gelöscht.");
     }
 
     private static Modal modal(ComponentId id, String title, Embed prefill, boolean titleNamesPost) {

@@ -4,6 +4,7 @@ import de.notjan.bot.api.ApiContext;
 import de.notjan.bot.api.ApiController;
 import de.notjan.bot.core.command.MessageCommand;
 import de.notjan.bot.core.command.SlashCommand;
+import de.notjan.bot.core.command.UserCommand;
 import de.notjan.bot.core.component.ComponentHandler;
 import de.notjan.bot.reset.ResettableData;
 import net.dv8tion.jda.api.requests.GatewayIntent;
@@ -24,6 +25,10 @@ public interface BotModule {
     }
 
     default List<MessageCommand> messageCommands() {
+        return List.of();
+    }
+
+    default List<UserCommand> userCommands() {
         return List.of();
     }
 

@@ -66,7 +66,7 @@ public final class TicketsModule implements BotModule {
 
     @Override
     public List<ComponentHandler> componentHandlers() {
-        return List.of(new TicketComponentHandler(service, forms, access));
+        return List.of(new TicketComponentHandler(service, forms));
     }
 
     @Override

@@ -57,7 +57,7 @@ final class EmbedCommand implements SlashCommand {
                         new SubcommandData("list", "Zeigt die zuletzt gesendeten Embeds"),
                         new SubcommandData("edit", "Bearbeitet ein vom Bot gesendetes Embed").addOptions(messageOption()),
                         new SubcommandData("save", "Speichert ein gesendetes Embed als Vorlage").addOptions(messageOption()),
-                        new SubcommandData("delete", "Löscht ein gesendetes Embed nach einer Rückfrage").addOptions(messageOption()));
+                        new SubcommandData("delete", "Löscht ein gesendetes Embed").addOptions(messageOption()));
     }
 
     private static OptionData channelOption() {
@@ -88,7 +88,7 @@ final class EmbedCommand implements SlashCommand {
             case "list" -> list(event, guild);
             case "edit" -> event.replyModal(EmbedComponentHandler.editModal(message(event, guild))).queue();
             case "save" -> event.replyModal(EmbedComponentHandler.templateModal(message(event, guild))).queue();
-            case "delete" -> EmbedComponentHandler.askDelete(event, message(event, guild));
+            case "delete" -> EmbedComponentHandler.delete(event, embeds, message(event, guild));
             case null, default -> Replies.error(event, "Unbekannter Befehl.");
         }
     }

@@ -17,7 +17,7 @@ public final class ModuleAccess {
         }
     }
 
-    public static final List<String> MODULES = List.of("embeds", "reaction-roles", "tickets", "polls", "welcome", "audit-log");
+    public static final List<String> MODULES = List.of("embeds", "reaction-roles", "tickets", "polls", "welcome", "temp-voice", "audit-log");
 
     private ModuleAccess() {
     }

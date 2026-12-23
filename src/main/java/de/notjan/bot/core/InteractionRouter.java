@@ -2,6 +2,7 @@ package de.notjan.bot.core;
 
 import de.notjan.bot.core.command.MessageCommand;
 import de.notjan.bot.core.command.SlashCommand;
+import de.notjan.bot.core.command.UserCommand;
 import de.notjan.bot.core.component.ComponentHandler;
 import de.notjan.bot.core.component.ComponentId;
 import de.notjan.bot.util.Replies;
@@ -10,6 +11,7 @@ import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.command.CommandAutoCompleteInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.command.MessageContextInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.command.SlashCommandInteractionEvent;
+import net.dv8tion.jda.api.events.interaction.command.UserContextInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.EntitySelectInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
@@ -27,12 +29,14 @@ final class InteractionRouter extends ListenerAdapter {
 
     private final Map<String, SlashCommand> commands;
     private final Map<String, MessageCommand> messageCommands;
+    private final Map<String, UserCommand> userCommands;
     private final Map<String, ComponentHandler> handlers;
 
     InteractionRouter(Map<String, SlashCommand> commands, Map<String, MessageCommand> messageCommands,
-                      Map<String, ComponentHandler> handlers) {
+                      Map<String, UserCommand> userCommands, Map<String, ComponentHandler> handlers) {
         this.commands = Map.copyOf(commands);
         this.messageCommands = Map.copyOf(messageCommands);
+        this.userCommands = Map.copyOf(userCommands);
         this.handlers = Map.copyOf(handlers);
     }
 
@@ -54,6 +58,16 @@ final class InteractionRouter extends ListenerAdapter {
             return;
         }
         run(event, "message command " + event.getName(), () -> command.execute(event));
+    }
+
+    @Override
+    public void onUserContextInteraction(UserContextInteractionEvent event) {
+        UserCommand command = userCommands.get(event.getName());
+        if (command == null) {
+            LOG.warn("Received unknown user command {}", event.getName());
+            return;
+        }
+        run(event, "user command " + event.getName(), () -> command.execute(event));
     }
 
     @Override
